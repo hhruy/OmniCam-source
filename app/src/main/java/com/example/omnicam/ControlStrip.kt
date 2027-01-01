@@ -351,11 +351,18 @@ class ControlStrip @JvmOverloads constructor(
     private fun isInsideSelectedCell(x: Float, y: Float): Boolean {
         if (selectedIndex !in items.indices) return false
         val c = cells[items[selectedIndex].id]?.root ?: return false
-        // 选中格在 strip 内的坐标（row 有左 padding，scrollX 也要算进去）
-        val cellLeft = c.left - scrollView.scrollX + row.paddingLeft
-        val cellRight = cellLeft + c.width
-        val slack = 24 * density
-        return x >= cellLeft - slack && x <= cellRight + slack
+        // 用屏幕坐标做命中，避免 row padding / scrollX 换算出错。
+        // 不放宽判定范围：手指必须真的落在格子里才接管为“换档”手势，
+        // 否则一律交给内部 HorizontalScrollView 滚动整条，避免在格子旁边按住拖不动。
+        val cellLoc = IntArray(2)
+        c.getLocationOnScreen(cellLoc)
+        val selfLoc = IntArray(2)
+        getLocationOnScreen(selfLoc)
+        val left = cellLoc[0] - selfLoc[0]
+        val right = left + c.width
+        val top = cellLoc[1] - selfLoc[1]
+        val bottom = top + c.height
+        return x >= left && x <= right && y >= top && y <= bottom
     }
 
     /** 在 steps 顺序上步进 [delta] 格并回调。 */

@@ -170,11 +170,20 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         loadSettings()
-        // 旋转重建时恢复当前模式 / 参数条选中项 / 更多面板状态，避免转一下就回默认
-        savedInstanceState?.let { s ->
-            s.getString(STATE_MODE)?.let { name -> Mode.values().firstOrNull { it.name == name }?.let { mode = it } }
-            s.getString(STATE_STRIP)?.let { stripSelectedId = it }
-            morePanelOpen = s.getBoolean(STATE_MORE_OPEN, false)
+        // 旋转重建时恢复当前模式 / 参数条选中项 / 更多面板状态，避免转一下就回默认。
+        // 任何恢复失败都不应导致闪退，兜底回退到默认。
+        try {
+            savedInstanceState?.let { s ->
+                s.getString(STATE_MODE)?.let { name ->
+                    Mode.values().firstOrNull { it.name == name }?.let { mode = it }
+                }
+                s.getString(STATE_STRIP)?.let { stripSelectedId = it }
+                morePanelOpen = s.getBoolean(STATE_MORE_OPEN, false)
+            }
+        } catch (t: Throwable) {
+            mode = Mode.PHOTO
+            stripSelectedId = ControlKind.FILTER.name
+            morePanelOpen = false
         }
 
         binding.btnGrantPermission.setOnClickListener {
@@ -197,7 +206,9 @@ class MainActivity : AppCompatActivity() {
         }
         if (morePanelOpen) {
             morePanelOpen = false
-            binding.bottomBar.post { openMorePanel() }
+            binding.bottomBar.post {
+                if (!isDestroyed && !isFinishing) openMorePanel()
+            }
         }
         setupPreviewGestures()
 
@@ -260,10 +271,15 @@ class MainActivity : AppCompatActivity() {
         countdownJob = null
         zoomHintJob?.cancel()
         zoomHintJob = null
+        // 顺序很重要：先把用例从相机解绑（分析器不再收到新帧），再关分析器和线程池，
+        // 否则分析器可能在线程池关闭后还在处理帧，导致旋转重建时闪退。
+        camera?.cameraInfo?.zoomState?.removeObservers(this)
+        imageAnalysis?.clearAnalyzer()
+        cameraProvider?.unbindAll()
+        camera = null
+        imageAnalysis = null
         analyzer?.close()
         analyzer = null
-        camera?.cameraInfo?.zoomState?.removeObservers(this)
-        cameraProvider?.unbindAll()
         analysisExecutor.shutdown()
         super.onDestroy()
     }
