@@ -723,7 +723,7 @@ class MainActivity : AppCompatActivity() {
         layoutMorePanelAboveBottomBar()
         binding.morePanel.isVisible = true
         binding.morePanel.alpha = 0f
-        binding.morePanel.translationY = 40f.dp.toFloat()
+        binding.morePanel.translationY = 40.dp.toFloat()
         binding.morePanel.animate().alpha(1f).translationY(0f).setDuration(180L).start()
         refreshControlStates()
     }
@@ -733,7 +733,7 @@ class MainActivity : AppCompatActivity() {
         morePanelOpen = false
         binding.morePanel.animate()
             .alpha(0f)
-            .translationY(40f.dp.toFloat())
+            .translationY(40.dp.toFloat())
             .setDuration(160L)
             .withEndAction {
                 if (!morePanelOpen) binding.morePanel.isVisible = false
@@ -758,14 +758,14 @@ class MainActivity : AppCompatActivity() {
         }
         val scroll = ScrollView(this).apply {
             addView(listRoot)
-            container.addView(
-                scroll,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    (360 * resources.displayMetrics.density).toInt()
-                )
-            )
         }
+        container.addView(
+            scroll,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (360 * resources.displayMetrics.density).toInt()
+            )
+        )
 
         fun rebuild() {
             listRoot.removeAllViews()

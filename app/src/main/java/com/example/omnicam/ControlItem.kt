@@ -1,19 +1,16 @@
 package com.example.omnicam
 
-import androidx.annotation.DrawableRes
-import androidx.annotation.StringRes
-
 /**
  * 底部控制条上的一个项目。
  *
- * - [kind] 唯一标识，用来持久化布局顺序。
+ * - `kind` 唯一标识，用来持久化布局顺序。
  * - [icon] 图标资源；[labelRes] 名称。
  * - [isAction] 为 true 表示点一下就执行动作（翻转、相册识码、历史、分享、编辑布局、更多），
  *   不参与参数条的上下滑调值；为 false 表示是一个“可调值”的项目，点一下会切换到参数条选中并可在其上上下滑调值。
  */
 enum class ControlKind(
-    @DrawableRes val icon: Int,
-    @StringRes val labelRes: Int,
+    val icon: Int,
+    val labelRes: Int,
     val isAction: Boolean
 ) {
     FLASH(R.drawable.ic_flash, R.string.flash_off, false),
