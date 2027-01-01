@@ -530,6 +530,10 @@ class MainActivity : AppCompatActivity() {
             toast(R.string.document_failed)
             return
         }
+        if (scanResult == null) {
+            toast(R.string.document_failed)
+            return
+        }
 
         val pages = scanResult.pages ?: emptyList()
         val pdfUri: Uri? = scanResult.pdf?.uri

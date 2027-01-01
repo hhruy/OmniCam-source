@@ -16,13 +16,13 @@ import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 
 /** 拍照后可叠加的滤镜。lutAsset 不为空时使用 assets 中的 3D LUT 文件。 */
-enum class Filter(val label: String, val lutAsset: String? = null) {
-    NONE("原图"),
-    BLACK_WHITE("黑白"),
-    VINTAGE("复古"),
-    COOL("冷色"),
-    WARM("暖色"),
-    HIGH_CONTRAST("高对比"),
+enum class Filter(val label: String, val lutAsset: String?) {
+    NONE("原图", null),
+    BLACK_WHITE("黑白", null),
+    VINTAGE("复古", null),
+    COOL("冷色", null),
+    WARM("暖色", null),
+    HIGH_CONTRAST("高对比", null),
     APPLE_LOG2("Apple Log 2", "luts/apple_log2.cube"),
     MI_FANHUA("小米·繁华如梦", "luts/mi_fanhua.cube")
 }

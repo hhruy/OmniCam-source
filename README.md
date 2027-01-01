@@ -103,7 +103,7 @@ OmniCam/
 - Android Gradle Plugin 8.5.2，Gradle 8.7，Kotlin 1.9.24，compileSdk/targetSdk 34
 - CameraX 1.3.4
 - ML Kit 条码识别 17.2.0（内置模型，离线可用）
-- ML Kit 文档扫描 `play-services-mlkit-document-scanner:16.0.0`
+- ML Kit 文档扫描 `play-services-mlkit-document-scanner:16.0.0-beta1`
 
 ## 注意事项 / 已知限制
 

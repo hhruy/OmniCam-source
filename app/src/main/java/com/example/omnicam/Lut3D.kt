@@ -97,12 +97,13 @@ object LutLoader {
             line = reader.readLine()
         }
 
-        if (size <= 1 || table == null) {
+        val target = table
+        if (size <= 1 || target == null) {
             throw IllegalArgumentException("Invalid LUT: missing LUT_3D_SIZE")
         }
-        if (index != table.size) {
-            throw IllegalArgumentException("LUT data entries mismatch: got ${index / 3}, expected ${table.size / 3}")
+        if (index != target.size) {
+            throw IllegalArgumentException("LUT data entries mismatch: got ${index / 3}, expected ${target.size / 3}")
         }
-        return Lut3D(size, domainMin, domainMax, table)
+        return Lut3D(size, domainMin, domainMax, target)
     }
 }

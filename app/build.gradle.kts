@@ -60,5 +60,6 @@ dependencies {
     implementation("com.google.mlkit:barcode-scanning:17.2.0")
 
     // ML Kit document scanner (uses Google Play services on the device).
-    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")
+    // Official sample still uses beta1 with compileSdk 34; avoids newer AAR minCompileSdk constraints.
+    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")
 }
