@@ -7,15 +7,17 @@
         <item name="android:windowBackground">@android:color/black</item>
         <item name="colorPrimary">@color/bm_accent</item>
         <item name="colorAccent">@color/bm_accent</item>
+        <!-- 图标按钮的点按涟漪透明，保持取景器干净 -->
+        <item name="android:colorControlHighlight">#33FFFFFF</item>
     </style>
 
-    <!-- 仿 Blackmagic 取景器高级参数芯片按钮 -->
+    <!-- 仅用于权限提示等少量文字按钮：无边框，纯文字 -->
     <style name="CamButton">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:background">@drawable/bg_bm_chip</item>
-        <item name="android:textColor">@android:color/white</item>
-        <item name="android:textSize">12sp</item>
+        <item name="android:background">?attr/selectableItemBackgroundBorderless</item>
+        <item name="android:textColor">@color/bm_accent</item>
+        <item name="android:textSize">14sp</item>
         <item name="android:textAllCaps">false</item>
         <item name="android:minWidth">0dp</item>
         <item name="android:minHeight">0dp</item>
@@ -23,17 +25,5 @@
         <item name="android:paddingRight">12dp</item>
         <item name="android:paddingTop">7dp</item>
         <item name="android:paddingBottom">7dp</item>
-    </style>
-
-    <!-- 专业快门：双圆环白芯，仿 Blackmagic Camera 录制键 -->
-    <style name="CamCaptureButton" parent="CamButton">
-        <item name="android:layout_width">78dp</item>
-        <item name="android:layout_height">78dp</item>
-        <item name="android:background">@drawable/bg_capture</item>
-        <item name="android:textColor">@android:color/black</item>
-        <item name="android:textSize">13sp</item>
-        <item name="android:textStyle">bold</item>
-        <item name="android:padding">0dp</item>
-        <item name="android:stateListAnimator">@null</item>
     </style>
 </resources>

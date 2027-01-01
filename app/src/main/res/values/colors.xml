@@ -4,6 +4,7 @@
     <color name="bm_bar">#D9000000</color>
     <color name="bm_accent">#FFE53935</color>
     <color name="bm_text_dim">#B3FFFFFF</color>
+    <color name="bm_icon_off">#99FFFFFF</color>
     <color name="bar_background">#D9000000</color>
     <color name="scan_frame">#FFFFFFFF</color>
     <color name="thumb_background">#33FFFFFF</color>

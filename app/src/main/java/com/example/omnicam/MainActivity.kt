@@ -8,10 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
-import android.hardware.SensorManager
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.util.Size
@@ -66,7 +64,6 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import kotlin.math.atan2
 
 class MainActivity : AppCompatActivity() {
 
@@ -95,7 +92,6 @@ class MainActivity : AppCompatActivity() {
     private var cameraRequested = false
     private var docScanInProgress = false
     private var activityResumed = false
-    private var levelSensorRegistered = false
     private var photoProcessing = false
 
     private var countdownJob: Job? = null
@@ -105,7 +101,6 @@ class MainActivity : AppCompatActivity() {
     private var pinchMinZoomRatio = 1f
     private var pinchMaxZoomRatio = 1f
     private var multiTouchGesture = false
-
     // ---------------------------------------------------------------- 手势与传感器
 
     private val scaleGestureDetector by lazy {
@@ -143,18 +138,6 @@ class MainActivity : AppCompatActivity() {
                 return true
             }
         })
-    }
-
-    private val levelListener = object : SensorEventListener {
-        override fun onSensorChanged(event: SensorEvent) {
-            if (event.sensor.type != Sensor.TYPE_ACCELEROMETER || event.values.size < 2) return
-            val roll = Math.toDegrees(
-                atan2(event.values[0].toDouble(), event.values[1].toDouble())
-            ).toFloat()
-            binding.gridOverlay.setRollDegrees(roll)
-        }
-
-        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
     }
 
     // ---------------------------------------------------------------- ActivityResult 回调
@@ -200,6 +183,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnFilter.setOnClickListener { showFilterDialog() }
         binding.btnWatermark.setOnClickListener { showWatermarkDialog() }
         binding.btnGrid.setOnClickListener { toggleGrid() }
+        binding.btnMore.setOnClickListener { toggleMorePanel() }
         binding.btnTimer.setOnClickListener { showTimerDialog() }
         binding.btnGalleryScan.setOnClickListener { pickImageForScan() }
         binding.btnHistory.setOnClickListener { showScanHistoryDialog() }
@@ -231,28 +215,30 @@ class MainActivity : AppCompatActivity() {
             binding.permissionLayout.isVisible = false
             startCamera()
         }
-        if (gridEnabled) startLevelSensor()
     }
 
     override fun onPause() {
         activityResumed = false
         cancelCountdown()
-        stopLevelSensor()
+        closeMorePanel()
         super.onPause()
     }
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        // 倒计时中按返回先取消倒计时，不要直接退出 App
+        // 倒计时中按返回先取消倒计时；更多面板打开时先收起；否则才退出
         if (countdownJob?.isActive == true) {
             cancelCountdown()
+            return
+        }
+        if (morePanelOpen) {
+            closeMorePanel()
             return
         }
         super.onBackPressed()
     }
 
     override fun onDestroy() {
-        stopLevelSensor()
         countdownJob?.cancel()
         countdownJob = null
         zoomHintJob?.cancel()
@@ -367,9 +353,28 @@ class MainActivity : AppCompatActivity() {
         updateFlashState()
     }
 
+    // ---------------------------------------------------------------- 图标状态工具
+
+    /**
+     * 统一设置图标按钮外观：
+     * - enabled=false → 半透明灰（不可用）
+     * - active=true   → 红色（功能已开启）
+     * - 否则          → 白色
+     */
+    private fun setIconState(view: android.widget.ImageView, active: Boolean, enabled: Boolean = true) {
+        val color = when {
+            !enabled -> Color.parseColor("#66FFFFFF")
+            active -> Color.parseColor("#FFE53935")
+            else -> Color.WHITE
+        }
+        view.imageTintList = ColorStateList.valueOf(color)
+        view.isEnabled = enabled
+        view.alpha = 1f
+    }
+
     private fun updateFlashState() {
-        binding.btnFlash.isEnabled = hasFlash
-        binding.btnFlash.text = when {
+        setIconState(binding.btnFlash, active = flashOn && hasFlash, enabled = hasFlash)
+        binding.btnFlash.contentDescription = when {
             !hasFlash -> getString(R.string.no_flash)
             flashOn -> getString(R.string.flash_on)
             else -> getString(R.string.flash_off)
@@ -451,7 +456,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ---------------------------------------------------------------- 九宫格与水平仪
+    // ---------------------------------------------------------------- 九宫格
 
     private fun toggleGrid() {
         gridEnabled = !gridEnabled
@@ -461,35 +466,27 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateGridUi() {
         binding.gridOverlay.isVisible = gridEnabled
-        binding.btnGrid.text = if (gridEnabled) {
-            getString(R.string.grid_on)
-        } else {
-            getString(R.string.grid_off)
-        }
-        binding.btnGrid.alpha = if (gridEnabled) 1f else 0.65f
-        if (!gridEnabled) {
-            stopLevelSensor()
-        } else if (activityResumed) {
-            startLevelSensor()
-        }
-    }
-
-    private fun startLevelSensor() {
-        if (levelSensorRegistered || !gridEnabled) return
-        val manager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
-        val accelerometer = manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
-        levelSensorRegistered = manager.registerListener(
-            levelListener,
-            accelerometer,
-            SensorManager.SENSOR_DELAY_UI
+        setIconState(binding.btnGrid, active = gridEnabled)
+        binding.btnGrid.contentDescription = getString(
+            if (gridEnabled) R.string.grid_on else R.string.grid_off
         )
     }
 
-    private fun stopLevelSensor() {
-        if (!levelSensorRegistered) return
-        val manager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-        manager?.unregisterListener(levelListener)
-        levelSensorRegistered = false
+    // ---------------------------------------------------------------- 更多面板
+
+    private var morePanelOpen = false
+
+    private fun toggleMorePanel() {
+        morePanelOpen = !morePanelOpen
+        binding.morePanel.isVisible = morePanelOpen
+        setIconState(binding.btnMore, active = morePanelOpen)
+    }
+
+    private fun closeMorePanel() {
+        if (!morePanelOpen) return
+        morePanelOpen = false
+        binding.morePanel.isVisible = false
+        setIconState(binding.btnMore, active = false)
     }
 
     // ---------------------------------------------------------------- 模式与界面
@@ -507,18 +504,27 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateModeUi() {
         binding.scanOverlay.isVisible = mode == Mode.SCAN
+        // 扫码模式隐藏快门；文档模式快门改为红色（点击启动文档扫描）
+        binding.shutterRing.isVisible = mode != Mode.SCAN
         binding.btnCapture.isVisible = mode != Mode.SCAN
         binding.btnCapture.isEnabled = mode != Mode.SCAN && !photoProcessing
-        binding.btnCapture.text = if (mode == Mode.DOC) {
-            getString(R.string.scan_document)
+        binding.btnCapture.background = if (mode == Mode.DOC) {
+            ContextCompat.getDrawable(this, R.drawable.bg_shutter_doc)
         } else {
-            getString(R.string.capture)
+            ContextCompat.getDrawable(this, R.drawable.bg_shutter_core)
         }
+        // 右下角文字提示当前模式对应的快门动作
+        binding.modeText.text = when (mode) {
+            Mode.SCAN -> getString(R.string.mode_scan)
+            Mode.DOC -> getString(R.string.scan_document)
+            Mode.PHOTO -> getString(R.string.capture)
+        }
+        // 扫码模式下闪光灯/滤镜/水印不可用
+        val photoMode = mode == Mode.PHOTO
         binding.btnFlash.isVisible = mode != Mode.SCAN
-        binding.btnFilter.isEnabled = mode == Mode.PHOTO
-        binding.btnWatermark.isEnabled = mode == Mode.PHOTO
-        binding.btnFilter.alpha = if (mode == Mode.PHOTO) 1f else 0.4f
-        binding.btnWatermark.alpha = if (mode == Mode.PHOTO) 1f else 0.4f
+        updateFlashState()
+        setIconState(binding.btnFilter, active = currentFilter != Filter.NONE, enabled = photoMode)
+        setIconState(binding.btnWatermark, active = watermarkEnabled, enabled = photoMode)
         binding.modePhoto.isSelected = mode == Mode.PHOTO
         binding.modeScan.isSelected = mode == Mode.SCAN
         binding.modeDoc.isSelected = mode == Mode.DOC
@@ -526,12 +532,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateWatermarkUi() {
-        binding.btnWatermark.text = if (watermarkEnabled) {
-            getString(R.string.watermark_on)
-        } else {
-            getString(R.string.watermark_off)
-        }
-        binding.btnFilter.text = when {
+        setIconState(
+            binding.btnWatermark,
+            active = watermarkEnabled,
+            enabled = mode == Mode.PHOTO
+        )
+        binding.btnWatermark.contentDescription = getString(
+            if (watermarkEnabled) R.string.watermark_on else R.string.watermark_off
+        )
+        setIconState(
+            binding.btnFilter,
+            active = currentFilter != Filter.NONE,
+            enabled = mode == Mode.PHOTO
+        )
+        binding.btnFilter.contentDescription = when {
             currentFilter == Filter.NONE -> getString(R.string.filter_default)
             filterStrength < 100 -> getString(
                 R.string.filter_label_strength,
@@ -543,23 +557,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateTimerUi() {
-        binding.btnTimer.text = if (timerSeconds > 0) {
+        binding.btnTimer.contentDescription = if (timerSeconds > 0) {
             getString(R.string.timer_on, timerSeconds)
         } else {
             getString(R.string.timer_off)
         }
-        binding.btnTimer.alpha = when {
-            mode != Mode.PHOTO -> 0.4f
-            timerSeconds > 0 -> 1f
-            else -> 0.65f
-        }
-        binding.btnTimer.isEnabled = mode == Mode.PHOTO
+        setIconState(
+            binding.btnTimer,
+            active = timerSeconds > 0,
+            enabled = mode == Mode.PHOTO
+        )
     }
 
     private fun updateShareState() {
         val hasPhoto = lastPhotoUri() != null
-        binding.btnShare.isEnabled = hasPhoto
-        binding.btnShare.alpha = if (hasPhoto) 1f else 0.4f
+        setIconState(binding.btnShare, active = false, enabled = hasPhoto)
     }
 
     // ---------------------------------------------------------------- 定时拍照

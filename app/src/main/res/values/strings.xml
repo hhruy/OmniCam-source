@@ -10,8 +10,10 @@
     <string name="flash_on">闪光灯：开</string>
     <string name="no_flash">无闪光灯</string>
 
-    <string name="grid_off">网格/水平：关</string>
-    <string name="grid_on">网格/水平：开</string>
+    <string name="grid_off">网格：关</string>
+    <string name="grid_on">网格：开</string>
+    <string name="more">更多</string>
+    <string name="more_open">展开更多功能</string>
     <string name="timer_off">定时：关</string>
     <string name="timer_on">定时：%1$d秒</string>
     <string name="choose_timer">定时拍照</string>
