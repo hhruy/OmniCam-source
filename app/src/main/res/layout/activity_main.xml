@@ -89,61 +89,6 @@
         android:textSize="12sp"
         android:textStyle="bold" />
 
-    <!-- 更多面板：不常用功能，点“更多”图标展开/收起 -->
-    <LinearLayout
-        android:id="@+id/morePanel"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom"
-        android:background="#CC000000"
-        android:clickable="true"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingLeft="8dp"
-        android:paddingTop="6dp"
-        android:paddingRight="8dp"
-        android:paddingBottom="6dp"
-        android:visibility="gone">
-
-        <ImageButton
-            android:id="@+id/btnTimer"
-            android:layout_width="0dp"
-            android:layout_height="56dp"
-            android:layout_weight="1"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/timer_off"
-            android:src="@drawable/ic_timer" />
-
-        <ImageButton
-            android:id="@+id/btnGalleryScan"
-            android:layout_width="0dp"
-            android:layout_height="56dp"
-            android:layout_weight="1"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/gallery_scan"
-            android:src="@drawable/ic_gallery" />
-
-        <ImageButton
-            android:id="@+id/btnHistory"
-            android:layout_width="0dp"
-            android:layout_height="56dp"
-            android:layout_weight="1"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/scan_history"
-            android:src="@drawable/ic_history" />
-
-        <ImageButton
-            android:id="@+id/btnShare"
-            android:layout_width="0dp"
-            android:layout_height="56dp"
-            android:layout_weight="1"
-            android:alpha="0.4"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/share"
-            android:enabled="false"
-            android:src="@drawable/ic_share" />
-    </LinearLayout>
-
     <!-- 底部主控制栏 -->
     <LinearLayout
         android:id="@+id/bottomBar"
@@ -158,7 +103,64 @@
         android:paddingRight="8dp"
         android:paddingBottom="10dp">
 
-        <!-- 第一行：常用功能图标 -->
+        <!-- 更多面板：不常用功能，点“更多”图标在常用图标上方展开/收起 -->
+        <LinearLayout
+            android:id="@+id/morePanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <ImageButton
+                android:id="@+id/btnTimer"
+                android:layout_width="0dp"
+                android:layout_height="56dp"
+                android:layout_weight="1"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/timer_off"
+                android:src="@drawable/ic_timer" />
+
+            <ImageButton
+                android:id="@+id/btnGalleryScan"
+                android:layout_width="0dp"
+                android:layout_height="56dp"
+                android:layout_weight="1"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/gallery_scan"
+                android:src="@drawable/ic_gallery" />
+
+            <ImageButton
+                android:id="@+id/btnHistory"
+                android:layout_width="0dp"
+                android:layout_height="56dp"
+                android:layout_weight="1"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/scan_history"
+                android:src="@drawable/ic_history" />
+
+            <ImageButton
+                android:id="@+id/btnShare"
+                android:layout_width="0dp"
+                android:layout_height="56dp"
+                android:layout_weight="1"
+                android:alpha="0.4"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/share"
+                android:enabled="false"
+                android:src="@drawable/ic_share" />
+        </LinearLayout>
+
+        <!-- 展开时在两行图标之间显示一条淡分割线 -->
+        <View
+            android:id="@+id/morePanelDivider"
+            android:layout_width="match_parent"
+            android:layout_height="0.5dp"
+            android:layout_marginBottom="2dp"
+            android:background="#33FFFFFF"
+            android:visibility="gone" />
+
+        <!-- 常用功能图标 -->
         <LinearLayout
             android:id="@+id/functionRow"
             android:layout_width="match_parent"

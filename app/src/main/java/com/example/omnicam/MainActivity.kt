@@ -479,6 +479,7 @@ class MainActivity : AppCompatActivity() {
     private fun toggleMorePanel() {
         morePanelOpen = !morePanelOpen
         binding.morePanel.isVisible = morePanelOpen
+        binding.morePanelDivider.isVisible = morePanelOpen
         setIconState(binding.btnMore, active = morePanelOpen)
     }
 
@@ -486,6 +487,7 @@ class MainActivity : AppCompatActivity() {
         if (!morePanelOpen) return
         morePanelOpen = false
         binding.morePanel.isVisible = false
+        binding.morePanelDivider.isVisible = false
         setIconState(binding.btnMore, active = false)
     }
 
