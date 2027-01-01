@@ -322,7 +322,7 @@ class ControlStrip @JvmOverloads constructor(
                 if (item != null && final != committedSteps) {
                     applyStep(item, final - committedSteps, horizontal = gestureMode == 2)
                 }
-                cell?.animate().translationX(0f).setDuration(140L).start()
+                cell?.animate()?.translationX(0f)?.setDuration(140L)?.start()
                 gestureMode = 0
                 onSelectedCell = false
                 dragDistance = 0f
@@ -330,7 +330,7 @@ class ControlStrip @JvmOverloads constructor(
                 committedSteps = 0
             }
             MotionEvent.ACTION_CANCEL -> {
-                cell?.animate().translationX(0f).setDuration(140L).start()
+                cell?.animate()?.translationX(0f)?.setDuration(140L)?.start()
                 gestureMode = 0
                 onSelectedCell = false
                 dragDistance = 0f
