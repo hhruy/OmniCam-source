@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bar_background">#99000000</color>
+    <color name="scan_frame">#FFFFFFFF</color>
+    <color name="thumb_background">#33FFFFFF</color>
+</resources>

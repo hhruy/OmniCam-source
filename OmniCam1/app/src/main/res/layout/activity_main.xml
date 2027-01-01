@@ -1,0 +1,169 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@android:color/black"
+    android:fitsSystemWindows="true">
+
+    <androidx.camera.view.PreviewView
+        android:id="@+id/previewView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:keepScreenOn="true" />
+
+    <!-- 扫码模式的取景框 -->
+    <LinearLayout
+        android:id="@+id/scanOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/scanHint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:text="@string/scan_hint"
+            android:textColor="@android:color/white"
+            android:textSize="14sp" />
+
+        <FrameLayout
+            android:layout_width="260dp"
+            android:layout_height="260dp"
+            android:background="@drawable/bg_scan_frame" />
+    </LinearLayout>
+
+    <!-- 顶部工具栏 -->
+    <LinearLayout
+        android:id="@+id/topBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/bar_background"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="8dp">
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/modePhoto"
+            style="@style/CamButton"
+            android:layout_marginEnd="6dp"
+            android:text="@string/mode_photo" />
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/modeScan"
+            style="@style/CamButton"
+            android:layout_marginEnd="6dp"
+            android:text="@string/mode_scan" />
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/modeDoc"
+            style="@style/CamButton"
+            android:text="@string/mode_doc" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/btnFlash"
+            style="@style/CamButton"
+            android:text="@string/flash_off" />
+    </LinearLayout>
+
+    <!-- 底部控制区 -->
+    <LinearLayout
+        android:id="@+id/bottomBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="@color/bar_background"
+        android:orientation="vertical"
+        android:padding="12dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/thumbnail"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
+                android:background="@drawable/bg_thumb"
+                android:contentDescription="@string/last_photo"
+                android:padding="0dp"
+                android:scaleType="centerCrop" />
+
+            <Space
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/btnCapture"
+                style="@style/CamCaptureButton"
+                android:text="@string/capture" />
+
+            <Space
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/btnFlip"
+                style="@style/CamButton"
+                android:text="@string/switch_camera" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/actionRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/btnFilter"
+                style="@style/CamButton"
+                android:layout_marginEnd="10dp"
+                android:text="@string/filter_default" />
+
+            <androidx.appcompat.widget.AppCompatButton
+                android:id="@+id/btnWatermark"
+                style="@style/CamButton"
+                android:text="@string/watermark_off" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 权限提示 -->
+    <LinearLayout
+        android:id="@+id/permissionLayout"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#CC000000"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/permissionMessage"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="20dp"
+            android:gravity="center"
+            android:padding="16dp"
+            android:text="@string/permission_message"
+            android:textColor="@android:color/white"
+            android:textSize="16sp" />
+
+        <androidx.appcompat.widget.AppCompatButton
+            android:id="@+id/btnGrantPermission"
+            style="@style/CamButton"
+            android:text="@string/grant_permission" />
+    </LinearLayout>
+</FrameLayout>
