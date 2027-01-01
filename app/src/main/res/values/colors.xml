@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bar_background">#99000000</color>
+    <!-- Blackmagic Camera 风格调色板 -->
+    <color name="bm_bar">#D9000000</color>
+    <color name="bm_accent">#FFE53935</color>
+    <color name="bm_text_dim">#B3FFFFFF</color>
+    <color name="bar_background">#D9000000</color>
     <color name="scan_frame">#FFFFFFFF</color>
     <color name="thumb_background">#33FFFFFF</color>
     <color name="ic_launcher_background">#000000</color>

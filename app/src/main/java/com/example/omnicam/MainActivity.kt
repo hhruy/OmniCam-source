@@ -204,6 +204,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnGalleryScan.setOnClickListener { pickImageForScan() }
         binding.btnHistory.setOnClickListener { showScanHistoryDialog() }
         binding.btnShare.setOnClickListener { shareLastPhoto() }
+        binding.btnStatusInfo.setOnClickListener { showCameraInfoDialog() }
         binding.countdownOverlay.setOnClickListener { cancelCountdown() }
         binding.thumbnail.setOnClickListener {
             lastPhotoUri()?.let { openUri(it) }
@@ -258,6 +259,7 @@ class MainActivity : AppCompatActivity() {
         zoomHintJob = null
         analyzer?.close()
         analyzer = null
+        camera?.cameraInfo?.zoomState?.removeObservers(this)
         cameraProvider?.unbindAll()
         analysisExecutor.shutdown()
         super.onDestroy()
@@ -338,9 +340,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         try {
+            // 解绑前先移除旧相机的缩放监听，避免重复绑定后回调叠加
+            camera?.cameraInfo?.zoomState?.removeObservers(this)
             camera = provider.bindToLifecycle(this, selector, *useCases.toTypedArray())
             hasFlash = camera?.cameraInfo?.hasFlashUnit() == true
             updateFlashState()
+            updateStatusBadge()
+            // 缩放变化时同步顶部状态牌的倍率显示
+            camera?.cameraInfo?.zoomState?.observe(this) { updateStatusBadge(it.zoomRatio) }
         } catch (t: Throwable) {
             toast(getString(R.string.camera_start_failed, t.message ?: t.javaClass.simpleName))
         }
@@ -373,6 +380,21 @@ class MainActivity : AppCompatActivity() {
         } else {
             ImageCapture.FLASH_MODE_OFF
         }
+    }
+
+    /** 顶部状态牌：显示当前拍照分辨率 + 变焦倍率，点击可查看完整参数。 */
+    private fun updateStatusBadge(zoomRatio: Float? = null) {
+        val size = imageCapture?.resolutionInfo?.resolution
+        val ratio = zoomRatio ?: camera?.cameraInfo?.zoomState?.value?.zoomRatio ?: 1f
+        val badge = binding.btnStatusInfo
+        badge.text = if (size != null) {
+            // 例如 "12.0MP  1.0x"，分辨率按百万像素显示，更像专业相机
+            val mp = (size.width.toLong() * size.height.toLong()) / 1_000_000.0
+            String.format(Locale.US, "%.1fMP  %.1fx", mp, ratio)
+        } else {
+            String.format(Locale.US, "%.1fx", ratio)
+        }
+        badge.contentDescription = getString(R.string.camera_info_title)
     }
 
     // ---------------------------------------------------------------- 预览手势
@@ -486,6 +508,7 @@ class MainActivity : AppCompatActivity() {
     private fun updateModeUi() {
         binding.scanOverlay.isVisible = mode == Mode.SCAN
         binding.btnCapture.isVisible = mode != Mode.SCAN
+        binding.btnCapture.isEnabled = mode != Mode.SCAN && !photoProcessing
         binding.btnCapture.text = if (mode == Mode.DOC) {
             getString(R.string.scan_document)
         } else {
@@ -496,9 +519,9 @@ class MainActivity : AppCompatActivity() {
         binding.btnWatermark.isEnabled = mode == Mode.PHOTO
         binding.btnFilter.alpha = if (mode == Mode.PHOTO) 1f else 0.4f
         binding.btnWatermark.alpha = if (mode == Mode.PHOTO) 1f else 0.4f
-        binding.modePhoto.alpha = if (mode == Mode.PHOTO) 1f else 0.5f
-        binding.modeScan.alpha = if (mode == Mode.SCAN) 1f else 0.5f
-        binding.modeDoc.alpha = if (mode == Mode.DOC) 1f else 0.5f
+        binding.modePhoto.isSelected = mode == Mode.PHOTO
+        binding.modeScan.isSelected = mode == Mode.SCAN
+        binding.modeDoc.isSelected = mode == Mode.DOC
         updateTimerUi()
     }
 
@@ -716,6 +739,70 @@ class MainActivity : AppCompatActivity() {
         Snackbar.make(binding.root, R.string.saved_to_gallery, Snackbar.LENGTH_LONG)
             .setAction(R.string.share) { shareLastPhoto() }
             .setAnchorView(binding.bottomBar)
+            .show()
+    }
+
+    private fun showCameraInfoDialog() {
+        val lines = mutableListOf<String>()
+
+        lines.add(
+            getString(
+                if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+                    R.string.camera_info_lense_back
+                } else {
+                    R.string.camera_info_lense_front
+                }
+            )
+        )
+
+        val capture = imageCapture
+        if (capture == null || camera == null) {
+            lines.add(getString(R.string.camera_info_unavailable))
+        } else {
+            // 当前拍照输出分辨率
+            val size = capture.resolutionInfo?.resolution
+            lines.add(
+                getString(
+                    R.string.camera_info_resolution,
+                    if (size != null) "${size.width}×${size.height}" else "—"
+                )
+            )
+
+            // 变焦倍率：zoomRatio 已是实际倍率（如 1.0、2.5）
+            val zoomRatio = camera?.cameraInfo?.zoomState?.value?.zoomRatio ?: 1f
+            lines.add(getString(R.string.camera_info_zoom, String.format(Locale.US, "%.1fx", zoomRatio)))
+        }
+
+        // 闪光灯
+        val flashText = when {
+            !hasFlash -> getString(R.string.camera_info_flash_unavail)
+            flashOn -> getString(R.string.flash_on)
+            else -> getString(R.string.flash_off)
+        }
+        lines.add(getString(R.string.camera_info_flash, flashText))
+
+        // 滤镜
+        val filterText = when {
+            currentFilter == Filter.NONE -> getString(R.string.filter_default)
+            filterStrength < 100 -> getString(
+                R.string.filter_label_strength, currentFilter.label, filterStrength
+            )
+            else -> getString(R.string.filter_label, currentFilter.label)
+        }
+        lines.add(filterText)
+
+        // 当前模式
+        val modeText = when (mode) {
+            Mode.PHOTO -> getString(R.string.mode_photo)
+            Mode.SCAN -> getString(R.string.mode_scan)
+            Mode.DOC -> getString(R.string.mode_doc)
+        }
+        lines.add(getString(R.string.camera_info_mode, modeText))
+
+        AlertDialog.Builder(this)
+            .setTitle(R.string.camera_info_title)
+            .setMessage(lines.joinToString("\n"))
+            .setPositiveButton(R.string.ok, null)
             .show()
     }
 

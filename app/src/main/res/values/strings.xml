@@ -34,6 +34,19 @@
     <string name="last_photo">最近拍摄的照片</string>
     <string name="scan_hint">将二维码或条形码放入框内</string>
 
+    <string name="camera_info_title">实时相机参数</string>
+    <string name="camera_info_lense_back">后置摄像头</string>
+    <string name="camera_info_lense_front">前置摄像头</string>
+    <string name="camera_info_resolution">照片分辨率：%1$s</string>
+    <string name="camera_info_zoom">变焦倍率：%1$s</string>
+    <string name="camera_info_flash">闪光灯：%1$s</string>
+    <string name="camera_info_flash_avail">可用</string>
+    <string name="camera_info_flash_unavail">不可用</string>
+    <string name="camera_info_filter">滤镜：%1$s</string>
+    <string name="camera_info_strength">滤镜强度：%1$d%%</string>
+    <string name="camera_info_mode">当前模式：%1$s</string>
+    <string name="camera_info_unavailable">相机未就绪</string>
+
     <string name="permission_message">需要相机权限才能使用拍照功能</string>
     <string name="grant_permission">授予权限</string>
 
