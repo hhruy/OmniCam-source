@@ -1,0 +1,87 @@
+package com.example.omnicam
+
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
+
+/**
+ * 底部控制条上的一个项目。
+ *
+ * - [kind] 唯一标识，用来持久化布局顺序。
+ * - [icon] 图标资源；[labelRes] 名称。
+ * - [isAction] 为 true 表示点一下就执行动作（翻转、相册识码、历史、分享、编辑布局、更多），
+ *   不参与参数条的上下滑调值；为 false 表示是一个“可调值”的项目，点一下会切换到参数条选中并可在其上上下滑调值。
+ */
+enum class ControlKind(
+    @DrawableRes val icon: Int,
+    @StringRes val labelRes: Int,
+    val isAction: Boolean
+) {
+    FLASH(R.drawable.ic_flash, R.string.flash_off, false),
+    FLIP(R.drawable.ic_flip, R.string.switch_camera, true),
+    GRID(R.drawable.ic_grid, R.string.grid_off, false),
+    FILTER(R.drawable.ic_filter, R.string.choose_filter, false),
+    WATERMARK(R.drawable.ic_watermark, R.string.watermark_title, false),
+    TIMER(R.drawable.ic_timer, R.string.timer_off, false),
+    GALLERY_SCAN(R.drawable.ic_gallery, R.string.gallery_scan, true),
+    HISTORY(R.drawable.ic_history, R.string.scan_history, true),
+    SHARE(R.drawable.ic_share, R.string.share, true),
+    EDIT_LAYOUT(R.drawable.ic_edit, R.string.edit_layout, true);
+
+    companion object {
+        /** 默认放在常用栏（底部横向滚动）的项目。 */
+        val DEFAULT_PRIMARY: List<ControlKind> = listOf(
+            FLASH, FLIP, GRID, FILTER, WATERMARK
+        )
+
+        /** 默认收进“更多”面板的项目。 */
+        val DEFAULT_MORE: List<ControlKind> = listOf(
+            TIMER, GALLERY_SCAN, HISTORY, SHARE, EDIT_LAYOUT
+        )
+
+        fun fromName(name: String?): ControlKind? = entries.firstOrNull { it.name == name }
+    }
+}
+
+/**
+ * 一组布局：常用栏顺序 + 更多面板顺序。两个列表不重叠，并集是全部项目。
+ * 未知/缺失的项目会自动补回默认组，保证升级后不会丢功能。
+ */
+data class ControlLayout(
+    val primary: List<ControlKind>,
+    val more: List<ControlKind>
+) {
+    companion object {
+        val DEFAULT = ControlLayout(ControlKind.DEFAULT_PRIMARY, ControlKind.DEFAULT_MORE)
+
+        /**
+         * 从持久化的字符串恢复，格式 "A,B,C|D,E,F"，竖线前是常用，后是更多。
+         * 任何异常都回退到默认布局，不会崩。
+         */
+        fun deserialize(raw: String?): ControlLayout {
+            if (raw.isNullOrBlank()) return DEFAULT
+            return try {
+                val parts = raw.split('|')
+                val primary = parts.getOrNull(0).orEmpty().split(',').mapNotNull { ControlKind.fromName(it.trim()) }
+                val more = parts.getOrNull(1).orEmpty().split(',').mapNotNull { ControlKind.fromName(it.trim()) }
+                sanitize(primary, more)
+            } catch (t: Throwable) {
+                DEFAULT
+            }
+        }
+
+        /** 去重 + 补齐缺失项（缺失的按默认归属补回）。 */
+        fun sanitize(primary: List<ControlKind>, more: List<ControlKind>): ControlLayout {
+            val seen = HashSet<ControlKind>()
+            val p = primary.filter { seen.add(it) }
+            val m = more.filter { seen.add(it) }
+            val defaultPrimary = ControlKind.DEFAULT_PRIMARY.toSet()
+            val missing = ControlKind.entries.filter { it !in seen }
+            val p2 = p + missing.filter { it in defaultPrimary }
+            val m2 = m + missing.filter { it !in defaultPrimary }
+            return ControlLayout(p2, m2)
+        }
+    }
+
+    fun serialize(): String =
+        primary.joinToString(",") { it.name } + "|" + more.joinToString(",") { it.name }
+}

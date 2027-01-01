@@ -178,20 +178,16 @@ class MainActivity : AppCompatActivity() {
         binding.modeScan.setOnClickListener { setMode(Mode.SCAN) }
         binding.modeDoc.setOnClickListener { setMode(Mode.DOC) }
         binding.btnCapture.setOnClickListener { onCaptureClicked() }
-        binding.btnFlip.setOnClickListener { switchCamera() }
-        binding.btnFlash.setOnClickListener { toggleFlash() }
-        binding.btnFilter.setOnClickListener { showFilterDialog() }
-        binding.btnWatermark.setOnClickListener { showWatermarkDialog() }
-        binding.btnGrid.setOnClickListener { toggleGrid() }
-        binding.btnMore.setOnClickListener { toggleMorePanel() }
-        binding.btnTimer.setOnClickListener { showTimerDialog() }
-        binding.btnGalleryScan.setOnClickListener { pickImageForScan() }
-        binding.btnHistory.setOnClickListener { showScanHistoryDialog() }
-        binding.btnShare.setOnClickListener { shareLastPhoto() }
         binding.btnStatusInfo.setOnClickListener { showCameraInfoDialog() }
         binding.countdownOverlay.setOnClickListener { cancelCountdown() }
         binding.thumbnail.setOnClickListener {
             lastPhotoUri()?.let { openUri(it) }
+        }
+        setupControlStrip()
+        rebuildControls()
+        // 底栏高度确定后，把更多面板锚在它上方
+        binding.bottomBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (morePanelOpen) layoutMorePanelAboveBottomBar()
         }
         setupPreviewGestures()
 
@@ -373,18 +369,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateFlashState() {
-        setIconState(binding.btnFlash, active = flashOn && hasFlash, enabled = hasFlash)
-        binding.btnFlash.contentDescription = when {
-            !hasFlash -> getString(R.string.no_flash)
-            flashOn -> getString(R.string.flash_on)
-            else -> getString(R.string.flash_off)
-        }
         val capture = imageCapture ?: return
         capture.flashMode = if (flashOn && hasFlash) {
             ImageCapture.FLASH_MODE_ON
         } else {
             ImageCapture.FLASH_MODE_OFF
         }
+        refreshControlStates()
+        if (::binding.isInitialized) binding.controlStrip.updateItem(stripItemFor(ControlKind.FLASH))
     }
 
     /** 顶部状态牌：显示当前拍照分辨率 + 变焦倍率，点击可查看完整参数。 */
@@ -466,30 +458,433 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateGridUi() {
         binding.gridOverlay.isVisible = gridEnabled
-        setIconState(binding.btnGrid, active = gridEnabled)
-        binding.btnGrid.contentDescription = getString(
-            if (gridEnabled) R.string.grid_on else R.string.grid_off
-        )
+        refreshControlStates()
+        if (::binding.isInitialized) binding.controlStrip.updateItem(stripItemFor(ControlKind.GRID))
     }
 
-    // ---------------------------------------------------------------- 更多面板
+    // ---------------------------------------------------------------- 底部控件：参数条 / 常用栏 / 更多面板
+
+    /** 当前布局（常用 + 更多），从设置加载。 */
+    private var controlLayout: ControlLayout = ControlLayout.DEFAULT
+
+    /** 每个 kind 当前对应的图标按钮（常用栏和更多面板里各最多一个，用列表存）。 */
+    private val controlViews = HashMap<ControlKind, MutableList<android.widget.ImageView>>()
+
+    /** 参数条里当前显示的项目 id（就是 kind.name）。 */
+    private var stripSelectedId: String? = ControlKind.FLASH.name
+
+    // ---- 构建
+
+    private fun setupControlStrip() {
+        binding.controlStrip.onSelected = { item -> stripSelectedId = item.id }
+        binding.controlStrip.onStep = { item, newIndex -> applyStripStep(item, newIndex) }
+        binding.controlStrip.onTap = { item ->
+            ControlKind.fromName(item.id)?.let { kind ->
+                when (kind) {
+                    ControlKind.FLASH -> toggleFlash()
+                    ControlKind.GRID -> toggleGrid()
+                    ControlKind.FILTER -> showFilterDialog()
+                    ControlKind.WATERMARK -> showWatermarkDialog()
+                    ControlKind.TIMER -> showTimerDialog()
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    /** 根据布局重建常用栏图标、更多面板图标和参数条。 */
+    private fun rebuildControls() {
+        controlViews.clear()
+
+        // 常用栏：横向滚动的一排图标
+        binding.functionRow.removeAllViews()
+        for (kind in controlLayout.primary) {
+            binding.functionRow.addView(makeControlButton(kind, inMorePanel = false))
+        }
+        // 「更多」按钮固定放在常用栏末尾
+        binding.functionRow.addView(makeMoreButton())
+
+        // 更多面板：4 列网格
+        binding.morePanelGrid.removeAllViews()
+        for (kind in controlLayout.more) {
+            binding.morePanelGrid.addView(makeControlButton(kind, inMorePanel = true))
+        }
+
+        rebuildStrip()
+        refreshControlStates()
+    }
+
+    /** 参数条只放“可调值”的项目，按用户在常用栏里的顺序，再接上更多里的。 */
+    private fun rebuildStrip() {
+        val ordered = controlLayout.primary + controlLayout.more
+        val items = ordered.filter { !it.isAction }.map { stripItemFor(it) }
+        binding.controlStrip.setItems(items, selectId = stripSelectedId?.takeIf { id -> items.any { it.id == id } })
+    }
+
+    /** 生成某个 kind 在参数条里的显示（标题 + 当前值 + 可选档位）。 */
+    private fun stripItemFor(kind: ControlKind): ControlStrip.Item {
+        val ctx = this
+        return when (kind) {
+            ControlKind.FLASH -> {
+                val steps = listOf(
+                    ControlStrip.Step(0, getString(R.string.value_off)),
+                    ControlStrip.Step(1, getString(R.string.value_on))
+                )
+                val idx = if (flashOn && hasFlash) 1 else 0
+                ControlStrip.Item(kind.name, getString(R.string.flash_off), steps[idx].label, steps, idx)
+            }
+            ControlKind.GRID -> {
+                val steps = listOf(
+                    ControlStrip.Step(0, getString(R.string.value_off)),
+                    ControlStrip.Step(1, getString(R.string.value_on))
+                )
+                val idx = if (gridEnabled) 1 else 0
+                ControlStrip.Item(kind.name, getString(R.string.grid_off), steps[idx].label, steps, idx)
+            }
+            ControlKind.FILTER -> {
+                val filters = Filter.values()
+                val steps = filters.map { f -> ControlStrip.Step(f.ordinal, f.label) }
+                val idx = currentFilter.ordinal.coerceIn(0, steps.lastIndex)
+                val value = if (currentFilter == Filter.NONE) {
+                    getString(R.string.value_original)
+                } else if (filterStrength < 100) {
+                    getString(R.string.value_filter_strength, currentFilter.label, filterStrength)
+                } else {
+                    currentFilter.label
+                }
+                ControlStrip.Item(kind.name, getString(R.string.choose_filter), value, steps, idx)
+            }
+            ControlKind.WATERMARK -> {
+                val steps = listOf(
+                    ControlStrip.Step(0, getString(R.string.value_off)),
+                    ControlStrip.Step(1, getString(R.string.value_on))
+                )
+                val idx = if (watermarkEnabled) 1 else 0
+                ControlStrip.Item(kind.name, getString(R.string.watermark_title), steps[idx].label, steps, idx)
+            }
+            ControlKind.TIMER -> {
+                val steps = TIMER_OPTIONS.map { s ->
+                    ControlStrip.Step(s, if (s == 0) getString(R.string.value_off) else getString(R.string.value_seconds, s))
+                }
+                val idx = TIMER_OPTIONS.indexOf(timerSeconds).let { if (it >= 0) it else 0 }
+                ControlStrip.Item(kind.name, getString(R.string.timer_off), steps[idx].label, steps, idx)
+            }
+            else -> ControlStrip.Item(kind.name, getString(kind.labelRes), "", emptyList(), 0)
+        }
+    }
+
+    /** 用户在参数条上上下滑，把某个项目切到第 newIndex 档。 */
+    private fun applyStripStep(item: ControlStrip.Item, newIndex: Int) {
+        val kind = ControlKind.fromName(item.id) ?: return
+        when (kind) {
+            ControlKind.FLASH -> {
+                val want = newIndex == 1
+                if (want != flashOn) toggleFlash()
+            }
+            ControlKind.GRID -> {
+                val want = newIndex == 1
+                if (want != gridEnabled) toggleGrid()
+            }
+            ControlKind.FILTER -> {
+                val f = Filter.values().getOrNull(newIndex) ?: return
+                currentFilter = f
+                if (f != Filter.NONE && filterStrength == 0) filterStrength = 100
+                persistSettings()
+                updateWatermarkUi()
+            }
+            ControlKind.WATERMARK -> {
+                watermarkEnabled = newIndex == 1
+                persistSettings()
+                updateWatermarkUi()
+            }
+            ControlKind.TIMER -> {
+                timerSeconds = TIMER_OPTIONS.getOrNull(newIndex) ?: 0
+                persistSettings()
+                updateTimerUi()
+            }
+            else -> Unit
+        }
+        // 立刻刷新参数条上这一项的显示
+        binding.controlStrip.updateItem(stripItemFor(kind))
+    }
+
+    // ---- 创建图标按钮
+
+    private fun makeControlButton(kind: ControlKind, inMorePanel: Boolean): android.widget.ImageView {
+        val ctx = this
+        val size = if (inMorePanel) 56.dp else 52.dp
+        val iv = android.widget.ImageView(ctx).apply {
+            layoutParams = if (inMorePanel) {
+                android.widget.GridLayout.LayoutParams().apply {
+                    width = 0
+                    height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+                    columnSpec = android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f)
+                    setMargins(4.dp, 6.dp, 4.dp, 6.dp)
+                }
+            } else {
+                android.view.ViewGroup.MarginLayoutParams(size, size).apply { marginStart = 2.dp; marginEnd = 2.dp }
+            }
+            setImageResource(kind.icon)
+            scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+            val out = android.util.TypedValue()
+            ctx.theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, out, true)
+            setBackgroundResource(out.resourceId)
+            contentDescription = getString(kind.labelRes)
+            isClickable = true
+            isFocusable = true
+        }
+        iv.setOnClickListener { onControlClicked(kind) }
+        controlViews.getOrPut(kind) { mutableListOf() }.add(iv)
+        return iv
+    }
+
+    private fun makeMoreButton(): android.widget.ImageView {
+        val iv = android.widget.ImageView(this).apply {
+            layoutParams = android.view.ViewGroup.MarginLayoutParams(52.dp, 52.dp).apply {
+                marginStart = 2.dp
+                marginEnd = 2.dp
+            }
+            setImageResource(R.drawable.ic_more)
+            scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+            val out = android.util.TypedValue()
+            theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, out, true)
+            setBackgroundResource(out.resourceId)
+            contentDescription = getString(R.string.more)
+            isClickable = true
+            isFocusable = true
+        }
+        iv.setOnClickListener { toggleMorePanel() }
+        moreButton = iv
+        return iv
+    }
+
+    private var moreButton: android.widget.ImageView? = null
+
+    private fun onControlClicked(kind: ControlKind) {
+        when (kind) {
+            ControlKind.FLASH -> toggleFlash()
+            ControlKind.FLIP -> switchCamera()
+            ControlKind.GRID -> toggleGrid()
+            ControlKind.FILTER -> showFilterDialog()
+            ControlKind.WATERMARK -> showWatermarkDialog()
+            ControlKind.TIMER -> showTimerDialog()
+            ControlKind.GALLERY_SCAN -> { closeMorePanel(); pickImageForScan() }
+            ControlKind.HISTORY -> { closeMorePanel(); showScanHistoryDialog() }
+            ControlKind.SHARE -> shareLastPhoto()
+            ControlKind.EDIT_LAYOUT -> { closeMorePanel(); showEditLayoutDialog() }
+        }
+    }
+
+    // ---- 刷新所有图标的状态（颜色 / 可用性）
+
+    private fun refreshControlStates() {
+        val photoMode = mode == Mode.PHOTO
+        for (kind in ControlKind.entries) {
+            val views = controlViews[kind] ?: continue
+            val active = when (kind) {
+                ControlKind.FLASH -> flashOn && hasFlash
+                ControlKind.GRID -> gridEnabled
+                ControlKind.FILTER -> currentFilter != Filter.NONE
+                ControlKind.WATERMARK -> watermarkEnabled
+                ControlKind.TIMER -> timerSeconds > 0
+                else -> false
+            }
+            val enabled = when (kind) {
+                ControlKind.FLASH -> hasFlash && mode != Mode.SCAN
+                ControlKind.FILTER, ControlKind.WATERMARK, ControlKind.TIMER -> photoMode
+                ControlKind.SHARE -> lastPhotoUri() != null
+                else -> true
+            }
+            for (v in views) {
+                v.visibility = if (kind == ControlKind.FLASH && mode == Mode.SCAN) android.view.View.GONE else android.view.View.VISIBLE
+                setIconState(v, active = active, enabled = enabled)
+            }
+        }
+        moreButton?.let { setIconState(it, active = morePanelOpen) }
+    }
+
+    // ---- 更多面板：从底部滑出
 
     private var morePanelOpen = false
 
+    private fun layoutMorePanelAboveBottomBar() {
+        val lp = binding.morePanel.layoutParams as? android.widget.FrameLayout.LayoutParams ?: return
+        lp.bottomMargin = binding.bottomBar.height
+        binding.morePanel.layoutParams = lp
+    }
+
     private fun toggleMorePanel() {
-        morePanelOpen = !morePanelOpen
-        binding.morePanel.isVisible = morePanelOpen
-        binding.morePanelDivider.isVisible = morePanelOpen
-        setIconState(binding.btnMore, active = morePanelOpen)
+        if (morePanelOpen) closeMorePanel() else openMorePanel()
+    }
+
+    private fun openMorePanel() {
+        if (morePanelOpen) return
+        morePanelOpen = true
+        layoutMorePanelAboveBottomBar()
+        binding.morePanel.isVisible = true
+        binding.morePanel.alpha = 0f
+        binding.morePanel.translationY = 40f.dp.toFloat()
+        binding.morePanel.animate().alpha(1f).translationY(0f).setDuration(180L).start()
+        refreshControlStates()
     }
 
     private fun closeMorePanel() {
         if (!morePanelOpen) return
         morePanelOpen = false
-        binding.morePanel.isVisible = false
-        binding.morePanelDivider.isVisible = false
-        setIconState(binding.btnMore, active = false)
+        binding.morePanel.animate()
+            .alpha(0f)
+            .translationY(40f.dp.toFloat())
+            .setDuration(160L)
+            .withEndAction {
+                if (!morePanelOpen) binding.morePanel.isVisible = false
+                binding.morePanel.translationY = 0f
+            }
+            .start()
+        refreshControlStates()
     }
+
+    // ---- 编辑布局：两个分组，每项可上移/下移/换组
+
+    private fun showEditLayoutDialog() {
+        var primary = controlLayout.primary.toMutableList()
+        var more = controlLayout.more.toMutableList()
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(12.dp, 8.dp, 12.dp, 0.dp)
+        }
+        val listRoot = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val scroll = ScrollView(this).apply {
+            addView(listRoot)
+            container.addView(
+                scroll,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (360 * resources.displayMetrics.density).toInt()
+                )
+            )
+        }
+
+        fun rebuild() {
+            listRoot.removeAllViews()
+            listRoot.addView(sectionLabel(R.string.edit_layout_section_primary))
+            if (primary.isEmpty()) listRoot.addView(emptyHint())
+            primary.forEachIndexed { i, kind -> listRoot.addView(itemRow(kind, i, primary, more, isPrimary = true) { rebuild() }) }
+            listRoot.addView(sectionLabel(R.string.edit_layout_section_more))
+            if (more.isEmpty()) listRoot.addView(emptyHint())
+            more.forEachIndexed { i, kind -> listRoot.addView(itemRow(kind, i, primary, more, isPrimary = false) { rebuild() }) }
+        }
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle(R.string.edit_layout_title)
+            .setView(container)
+            .setNegativeButton(R.string.cancel, null)
+            .setNeutralButton(R.string.edit_layout_reset) { _, _ ->
+                controlLayout = ControlLayout.DEFAULT
+                persistLayout()
+                rebuildControls()
+                toast(R.string.edit_layout_saved)
+            }
+            .setPositiveButton(R.string.ok) { _, _ ->
+                controlLayout = ControlLayout.sanitize(primary, more)
+                persistLayout()
+                rebuildControls()
+                toast(R.string.edit_layout_saved)
+            }
+        rebuild()
+        builder.show()
+    }
+
+    private fun sectionLabel(resId: Int): TextView = TextView(this).apply {
+        text = getString(resId)
+        setTextColor(Color.parseColor("#FFE53935"))
+        textSize = 12f
+        setTypeface(typeface, android.graphics.Typeface.BOLD)
+        setPadding(4.dp, 14.dp, 4.dp, 4.dp)
+    }
+
+    private fun emptyHint(): TextView = TextView(this).apply {
+        text = getString(R.string.edit_layout_empty_hint)
+        setTextColor(Color.parseColor("#80FFFFFF"))
+        textSize = 12f
+        setPadding(4.dp, 4.dp, 4.dp, 4.dp)
+    }
+
+    private fun itemRow(
+        kind: ControlKind,
+        index: Int,
+        primary: MutableList<ControlKind>,
+        more: MutableList<ControlKind>,
+        isPrimary: Boolean,
+        onChange: () -> Unit
+    ): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(0, 2.dp, 0, 2.dp)
+        }
+        val icon = android.widget.ImageView(this).apply {
+            setImageResource(kind.icon)
+            imageTintList = ColorStateList.valueOf(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(28.dp, 28.dp).apply { marginEnd = 10.dp }
+        }
+        val label = TextView(this).apply {
+            text = getString(kind.labelRes)
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        row.addView(icon)
+        row.addView(label)
+        row.addView(smallButton("↑") {
+            val list = if (isPrimary) primary else more
+            if (index > 0) {
+                val k = list.removeAt(index)
+                list.add(index - 1, k)
+                onChange()
+            }
+        })
+        row.addView(smallButton("↓") {
+            val list = if (isPrimary) primary else more
+            if (index < list.size - 1) {
+                val k = list.removeAt(index)
+                list.add(index + 1, k)
+                onChange()
+            }
+        })
+        row.addView(smallButton(if (isPrimary) "»" else "«") {
+            val from = if (isPrimary) primary else more
+            val to = if (isPrimary) more else primary
+            val k = from.removeAt(index)
+            to.add(k)
+            onChange()
+        })
+        return row
+    }
+
+    private fun smallButton(text: String, onClick: () -> Unit): TextView = TextView(this).apply {
+        this.text = text
+        setTextColor(Color.WHITE)
+        textSize = 16f
+        gravity = android.view.Gravity.CENTER
+        val out = android.util.TypedValue()
+        theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, out, true)
+        setBackgroundResource(out.resourceId)
+        layoutParams = LinearLayout.LayoutParams(40.dp, 40.dp)
+        setOnClickListener { onClick() }
+        contentDescription = text
+    }
+
+    private fun persistLayout() {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putString(KEY_CONTROL_LAYOUT, controlLayout.serialize())
+            .apply()
+    }
+
+    private val Int.dp: Int
+        get() = (this * resources.displayMetrics.density).toInt()
 
     // ---------------------------------------------------------------- 模式与界面
 
@@ -521,12 +916,8 @@ class MainActivity : AppCompatActivity() {
             Mode.DOC -> getString(R.string.scan_document)
             Mode.PHOTO -> getString(R.string.capture)
         }
-        // 扫码模式下闪光灯/滤镜/水印不可用
-        val photoMode = mode == Mode.PHOTO
-        binding.btnFlash.isVisible = mode != Mode.SCAN
+        // 扫码模式下闪光灯隐藏、滤镜/水印/定时禁用
         updateFlashState()
-        setIconState(binding.btnFilter, active = currentFilter != Filter.NONE, enabled = photoMode)
-        setIconState(binding.btnWatermark, active = watermarkEnabled, enabled = photoMode)
         binding.modePhoto.isSelected = mode == Mode.PHOTO
         binding.modeScan.isSelected = mode == Mode.SCAN
         binding.modeDoc.isSelected = mode == Mode.DOC
@@ -534,46 +925,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateWatermarkUi() {
-        setIconState(
-            binding.btnWatermark,
-            active = watermarkEnabled,
-            enabled = mode == Mode.PHOTO
-        )
-        binding.btnWatermark.contentDescription = getString(
-            if (watermarkEnabled) R.string.watermark_on else R.string.watermark_off
-        )
-        setIconState(
-            binding.btnFilter,
-            active = currentFilter != Filter.NONE,
-            enabled = mode == Mode.PHOTO
-        )
-        binding.btnFilter.contentDescription = when {
-            currentFilter == Filter.NONE -> getString(R.string.filter_default)
-            filterStrength < 100 -> getString(
-                R.string.filter_label_strength,
-                currentFilter.label,
-                filterStrength
-            )
-            else -> getString(R.string.filter_label, currentFilter.label)
+        refreshControlStates()
+        if (::binding.isInitialized) {
+            binding.controlStrip.updateItem(stripItemFor(ControlKind.WATERMARK))
+            binding.controlStrip.updateItem(stripItemFor(ControlKind.FILTER))
         }
     }
 
     private fun updateTimerUi() {
-        binding.btnTimer.contentDescription = if (timerSeconds > 0) {
-            getString(R.string.timer_on, timerSeconds)
-        } else {
-            getString(R.string.timer_off)
-        }
-        setIconState(
-            binding.btnTimer,
-            active = timerSeconds > 0,
-            enabled = mode == Mode.PHOTO
-        )
+        refreshControlStates()
+        if (::binding.isInitialized) binding.controlStrip.updateItem(stripItemFor(ControlKind.TIMER))
     }
 
     private fun updateShareState() {
-        val hasPhoto = lastPhotoUri() != null
-        setIconState(binding.btnShare, active = false, enabled = hasPhoto)
+        refreshControlStates()
     }
 
     // ---------------------------------------------------------------- 定时拍照
@@ -1299,6 +1664,7 @@ class MainActivity : AppCompatActivity() {
         gridEnabled = prefs.getBoolean(KEY_GRID, false)
         val savedTimer = prefs.getInt(KEY_TIMER, 0)
         timerSeconds = if (TIMER_OPTIONS.contains(savedTimer)) savedTimer else 0
+        controlLayout = ControlLayout.deserialize(prefs.getString(KEY_CONTROL_LAYOUT, null))
     }
 
     private fun persistSettings() {
@@ -1362,6 +1728,7 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_WATERMARK_TEXT = "watermark_text"
         private const val KEY_GRID = "grid_enabled"
         private const val KEY_TIMER = "timer_seconds"
+        private const val KEY_CONTROL_LAYOUT = "control_layout"
         private val TIMER_OPTIONS = intArrayOf(0, 3, 5, 10)
     }
 }

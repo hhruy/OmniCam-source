@@ -20,11 +20,12 @@
         android:focusable="false"
         android:visibility="gone" />
 
-    <!-- 扫码模式取景框 -->
+    <!-- 扫码模式取景框：底部留出 margin，让方框落在底栏以上的可见区域中间 -->
     <LinearLayout
         android:id="@+id/scanOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:layout_marginBottom="170dp"
         android:gravity="center"
         android:orientation="vertical"
         android:visibility="gone">
@@ -98,138 +99,52 @@
         android:background="#D9000000"
         android:clickable="true"
         android:orientation="vertical"
-        android:paddingLeft="8dp"
-        android:paddingTop="6dp"
-        android:paddingRight="8dp"
-        android:paddingBottom="10dp">
+        android:paddingLeft="0dp"
+        android:paddingTop="0dp"
+        android:paddingRight="0dp"
+        android:paddingBottom="8dp">
 
-        <!-- 更多面板：不常用功能，点“更多”图标在常用图标上方展开/收起 -->
-        <LinearLayout
-            android:id="@+id/morePanel"
+        <!-- 常驻参数条：左右滑切换项目，选中项上下滑调值 -->
+        <com.example.omnicam.ControlStrip
+            android:id="@+id/controlStrip"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:visibility="gone">
+            android:layout_height="58dp"
+            android:layout_marginTop="2dp" />
 
-            <ImageButton
-                android:id="@+id/btnTimer"
-                android:layout_width="0dp"
-                android:layout_height="56dp"
-                android:layout_weight="1"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/timer_off"
-                android:src="@drawable/ic_timer" />
-
-            <ImageButton
-                android:id="@+id/btnGalleryScan"
-                android:layout_width="0dp"
-                android:layout_height="56dp"
-                android:layout_weight="1"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/gallery_scan"
-                android:src="@drawable/ic_gallery" />
-
-            <ImageButton
-                android:id="@+id/btnHistory"
-                android:layout_width="0dp"
-                android:layout_height="56dp"
-                android:layout_weight="1"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/scan_history"
-                android:src="@drawable/ic_history" />
-
-            <ImageButton
-                android:id="@+id/btnShare"
-                android:layout_width="0dp"
-                android:layout_height="56dp"
-                android:layout_weight="1"
-                android:alpha="0.4"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/share"
-                android:enabled="false"
-                android:src="@drawable/ic_share" />
-        </LinearLayout>
-
-        <!-- 展开时在两行图标之间显示一条淡分割线 -->
+        <!-- 分割线 -->
         <View
-            android:id="@+id/morePanelDivider"
             android:layout_width="match_parent"
             android:layout_height="0.5dp"
-            android:layout_marginBottom="2dp"
-            android:background="#33FFFFFF"
-            android:visibility="gone" />
+            android:background="#26FFFFFF" />
 
-        <!-- 常用功能图标 -->
-        <LinearLayout
-            android:id="@+id/functionRow"
+        <!-- 常用功能图标行：可左右滑动 -->
+        <HorizontalScrollView
+            android:id="@+id/primaryScroll"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:layout_marginTop="2dp"
+            android:overScrollMode="never"
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp"
+            android:scrollbars="none">
 
-            <ImageButton
-                android:id="@+id/btnFlash"
-                android:layout_width="0dp"
-                android:layout_height="52dp"
-                android:layout_weight="1"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/flash_off"
-                android:src="@drawable/ic_flash" />
+            <LinearLayout
+                android:id="@+id/functionRow"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
 
-            <ImageButton
-                android:id="@+id/btnFlip"
-                android:layout_width="0dp"
-                android:layout_height="52dp"
-                android:layout_weight="1"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/switch_camera"
-                android:src="@drawable/ic_flip" />
-
-            <ImageButton
-                android:id="@+id/btnGrid"
-                android:layout_width="0dp"
-                android:layout_height="52dp"
-                android:layout_weight="1"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/grid_off"
-                android:src="@drawable/ic_grid" />
-
-            <ImageButton
-                android:id="@+id/btnFilter"
-                android:layout_width="0dp"
-                android:layout_height="52dp"
-                android:layout_weight="1"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/choose_filter"
-                android:src="@drawable/ic_filter" />
-
-            <ImageButton
-                android:id="@+id/btnWatermark"
-                android:layout_width="0dp"
-                android:layout_height="52dp"
-                android:layout_weight="1"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/watermark_title"
-                android:src="@drawable/ic_watermark" />
-
-            <ImageButton
-                android:id="@+id/btnMore"
-                android:layout_width="0dp"
-                android:layout_height="52dp"
-                android:layout_weight="1"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/more"
-                android:src="@drawable/ic_more" />
-        </LinearLayout>
-
-        <!-- 第二行：缩略图 | 快门（纯圆圈） -->
+        <!-- 缩略图 | 快门 | 模式提示 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="2dp"
             android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            android:paddingLeft="12dp"
+            android:paddingRight="12dp">
 
             <ImageButton
                 android:id="@+id/thumbnail"
@@ -278,13 +193,13 @@
                 android:textSize="13sp" />
         </LinearLayout>
 
-        <!-- 第三行：模式切换（纯文字，选中变红） -->
+        <!-- 模式切换 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-        android:gravity="center"
-        android:orientation="horizontal">
+            android:layout_marginTop="4dp"
+            android:gravity="center"
+            android:orientation="horizontal">
 
             <TextView
                 android:id="@+id/modePhoto"
@@ -330,6 +245,51 @@
                 android:textSize="14sp"
                 android:textStyle="bold" />
         </LinearLayout>
+    </LinearLayout>
+    <!-- 更多面板：从底部滑出，位于底栏上方（布局在底栏之后，所以盖在上面） -->
+    <LinearLayout
+        android:id="@+id/morePanel"
+        android:layout_width="match_parent"
+        android:layout_height="200dp"
+        android:layout_gravity="bottom"
+        android:layout_marginBottom="0dp"
+        android:background="#E6141414"
+        android:clickable="true"
+        android:focusable="true"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/morePanelTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingLeft="16dp"
+            android:paddingTop="10dp"
+            android:paddingRight="16dp"
+            android:paddingBottom="4dp"
+            android:text="@string/more"
+            android:textColor="#B3FFFFFF"
+            android:textSize="12sp" />
+
+        <ScrollView
+            android:id="@+id/morePanelScroll"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:fadeScrollbars="false"
+            android:scrollbars="vertical">
+
+            <GridLayout
+                android:id="@+id/morePanelGrid"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:alignmentMode="alignBounds"
+                android:columnCount="4"
+                android:paddingLeft="8dp"
+                android:paddingTop="4dp"
+                android:paddingRight="8dp"
+                android:paddingBottom="12dp"
+                android:useDefaultMargins="false" />
+        </ScrollView>
     </LinearLayout>
 
     <!-- 定时拍照倒计时 -->
