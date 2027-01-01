@@ -167,24 +167,25 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         analysisExecutor = Executors.newSingleThreadExecutor()
+        loadSettings()
+        setupUi()
+        if (hasCameraPermission()) {
+            startCamera()
+        } else {
+            showPermissionLayout()
+        }
+        loadThumbnail()
+    }
+
+    /**
+     * 创建/重建整套界面：inflate 当前方向的布局、绑定事件、生成底部控件。
+     * 首次启动和旋转时都会调用；旋转时相机不重新绑定，所以不会闪退。
+     */
+    private fun setupUi() {
+        closeMorePanelImmediate()
+        filterBarOpen = false
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        loadSettings()
-        // 旋转重建时恢复当前模式 / 参数条选中项 / 更多面板状态，避免转一下就回默认。
-        // 任何恢复失败都不应导致闪退，兜底回退到默认。
-        try {
-            savedInstanceState?.let { s ->
-                s.getString(STATE_MODE)?.let { name ->
-                    Mode.values().firstOrNull { it.name == name }?.let { mode = it }
-                }
-                s.getString(STATE_STRIP)?.let { stripSelectedId = it }
-                morePanelOpen = s.getBoolean(STATE_MORE_OPEN, false)
-            }
-        } catch (t: Throwable) {
-            mode = Mode.PHOTO
-            stripSelectedId = ControlKind.FILTER.name
-            morePanelOpen = false
-        }
 
         binding.btnGrantPermission.setOnClickListener {
             permissionLauncher.launch(Manifest.permission.CAMERA)
@@ -200,15 +201,9 @@ class MainActivity : AppCompatActivity() {
         }
         setupControlStrip()
         rebuildControls()
-        // 底栏高度确定后，把更多面板锚在它上方；若旋转前是展开的，这里恢复展开
+        // 底栏高度确定后，把更多面板锚在它上方
         binding.bottomBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (morePanelOpen) layoutMorePanelAboveBottomBar()
-        }
-        if (morePanelOpen) {
-            morePanelOpen = false
-            binding.bottomBar.post {
-                if (!isDestroyed && !isFinishing) openMorePanel()
-            }
         }
         setupPreviewGestures()
 
@@ -216,12 +211,17 @@ class MainActivity : AppCompatActivity() {
         updateWatermarkUi()
         updateGridUi()
         updateShareState()
-        if (hasCameraPermission()) {
-            startCamera()
-        } else {
-            showPermissionLayout()
-        }
-        loadThumbnail()
+        updateStatusBadge()
+        // 相机已就绪时，预览要重新挂到新的 PreviewView 上
+        if (cameraProvider != null) rebindPreviewOnly()
+        // 之前已经拿到最近照片的话，缩略图也要补回来
+        lastPhotoUri()?.let { updateThumbnail(it) }
+    }
+
+    /** 旋转时不重建 Activity，只重建界面；相机用例保持绑定，仅把预览指向新的 PreviewView。 */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        setupUi()
     }
 
     override fun onResume() {
@@ -257,13 +257,6 @@ class MainActivity : AppCompatActivity() {
             return
         }
         super.onBackPressed()
-    }
-
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        outState.putString(STATE_MODE, mode.name)
-        outState.putString(STATE_STRIP, stripSelectedId)
-        outState.putBoolean(STATE_MORE_OPEN, morePanelOpen)
     }
 
     override fun onDestroy() {
@@ -899,6 +892,35 @@ class MainActivity : AppCompatActivity() {
             }
             .start()
         refreshControlStates()
+    }
+
+    /** 不带动画地立刻收起更多面板（重建界面前调用，旧 View 即将被丢弃）。 */
+    private fun closeMorePanelImmediate() {
+        morePanelOpen = false
+    }
+
+    /** 界面重建后，把相机预览重新指向新的 PreviewView，不重绑其它用例。 */
+    private fun rebindPreviewOnly() {
+        val provider = cameraProvider ?: return
+        try {
+            val preview = Preview.Builder().build()
+            preview.setSurfaceProvider(binding.previewView.surfaceProvider)
+            provider.unbindAll()
+            val useCases = mutableListOf<UseCase>(preview)
+            imageCapture?.let { useCases.add(it) }
+            imageAnalysis?.let { useCases.add(it) }
+            var selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
+            if (!provider.hasCamera(selector)) {
+                selector = CameraSelector.Builder().requireLensFacing(
+                    if (lensFacing == CameraSelector.LENS_FACING_BACK) CameraSelector.LENS_FACING_FRONT
+                    else CameraSelector.LENS_FACING_BACK
+                ).build()
+            }
+            camera = provider.bindToLifecycle(this, selector, *useCases.toTypedArray())
+            camera?.cameraInfo?.zoomState?.observe(this) { updateStatusBadge(it.zoomRatio) }
+        } catch (t: Throwable) {
+            // 预览重挂失败不影响其它功能，忽略
+        }
     }
 
     // ---- 编辑布局：两个分组，每项可上移/下移/换组
@@ -1887,9 +1909,6 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_TIMER = "timer_seconds"
         private const val KEY_CONTROL_LAYOUT = "control_layout"
         private const val KEY_LAST_FILTER = "last_non_none_filter"
-        private const val STATE_MODE = "state_mode"
-        private const val STATE_STRIP = "state_strip"
-        private const val STATE_MORE_OPEN = "state_more_open"
         private val TIMER_OPTIONS = intArrayOf(0, 3, 5, 10)
     }
 }
