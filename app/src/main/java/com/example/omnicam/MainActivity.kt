@@ -470,8 +470,8 @@ class MainActivity : AppCompatActivity() {
     /** 每个 kind 当前对应的图标按钮（常用栏和更多面板里各最多一个，用列表存）。 */
     private val controlViews = HashMap<ControlKind, MutableList<android.widget.ImageView>>()
 
-    /** 参数条里当前显示的项目 id（就是 kind.name）。 */
-    private var stripSelectedId: String? = ControlKind.FLASH.name
+    /** 参数条里当前显示的项目 id（就是 kind.name）。默认选中滤镜。 */
+    private var stripSelectedId: String? = ControlKind.FILTER.name
 
     // ---- 构建
 
@@ -639,17 +639,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun makeControlButton(kind: ControlKind, inMorePanel: Boolean): android.widget.ImageView {
         val ctx = this
-        val size = if (inMorePanel) 56.dp else 52.dp
+        val size = if (inMorePanel) 48.dp else 44.dp
         val iv = android.widget.ImageView(ctx).apply {
             layoutParams = if (inMorePanel) {
                 android.widget.GridLayout.LayoutParams().apply {
                     width = 0
                     height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
                     columnSpec = android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f)
-                    setMargins(4.dp, 6.dp, 4.dp, 6.dp)
+                    setMargins(2.dp, 3.dp, 2.dp, 3.dp)
                 }
             } else {
-                android.view.ViewGroup.MarginLayoutParams(size, size).apply { marginStart = 2.dp; marginEnd = 2.dp }
+                android.view.ViewGroup.MarginLayoutParams(size, size).apply { marginStart = 0.dp; marginEnd = 0.dp }
             }
             setImageResource(kind.icon)
             scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
@@ -667,9 +667,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun makeMoreButton(): android.widget.ImageView {
         val iv = android.widget.ImageView(this).apply {
-            layoutParams = android.view.ViewGroup.MarginLayoutParams(52.dp, 52.dp).apply {
-                marginStart = 2.dp
-                marginEnd = 2.dp
+            layoutParams = android.view.ViewGroup.MarginLayoutParams(44.dp, 44.dp).apply {
+                marginStart = 0.dp
+                marginEnd = 0.dp
             }
             setImageResource(R.drawable.ic_more)
             scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
@@ -746,7 +746,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun layoutMorePanelAboveBottomBar() {
         val lp = binding.morePanel.layoutParams as? android.widget.FrameLayout.LayoutParams ?: return
-        lp.bottomMargin = binding.bottomBar.height
+        val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        if (landscape) {
+            // 横屏：更多面板从左侧滑出，盖在左栏之上，高度占满（底部参数条以上）
+            lp.width = binding.bottomBar.width.coerceAtLeast((200 * resources.displayMetrics.density).toInt())
+            lp.height = android.view.ViewGroup.LayoutParams.MATCH_PARENT
+            lp.bottomMargin = binding.stripBar.height
+            lp.leftMargin = 0
+        } else {
+            // 竖屏：更多面板位于底栏上方
+            lp.width = android.view.ViewGroup.LayoutParams.MATCH_PARENT
+            lp.height = (170 * resources.displayMetrics.density).toInt()
+            lp.bottomMargin = binding.bottomBar.height
+            lp.leftMargin = 0
+        }
         binding.morePanel.layoutParams = lp
     }
 
@@ -759,21 +772,36 @@ class MainActivity : AppCompatActivity() {
         morePanelOpen = true
         layoutMorePanelAboveBottomBar()
         binding.morePanel.isVisible = true
+        val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         binding.morePanel.alpha = 0f
-        binding.morePanel.translationY = 40.dp.toFloat()
-        binding.morePanel.animate().alpha(1f).translationY(0f).setDuration(180L).start()
+        if (landscape) {
+            binding.morePanel.translationX = -40.dp.toFloat()
+            binding.morePanel.translationY = 0f
+        } else {
+            binding.morePanel.translationX = 0f
+            binding.morePanel.translationY = 40.dp.toFloat()
+        }
+        binding.morePanel.animate()
+            .alpha(1f)
+            .translationX(0f)
+            .translationY(0f)
+            .setDuration(180L)
+            .start()
         refreshControlStates()
     }
 
     private fun closeMorePanel() {
         if (!morePanelOpen) return
         morePanelOpen = false
+        val landscape = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
         binding.morePanel.animate()
             .alpha(0f)
-            .translationY(40.dp.toFloat())
+            .translationX(if (landscape) -40.dp.toFloat() else 0f)
+            .translationY(if (landscape) 0f else 40.dp.toFloat())
             .setDuration(160L)
             .withEndAction {
                 if (!morePanelOpen) binding.morePanel.isVisible = false
+                binding.morePanel.translationX = 0f
                 binding.morePanel.translationY = 0f
             }
             .start()

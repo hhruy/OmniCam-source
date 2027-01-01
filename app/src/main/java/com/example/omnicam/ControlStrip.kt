@@ -73,12 +73,14 @@ class ControlStrip @JvmOverloads constructor(
     private var selectedIndex = -1
     private var programmaticScroll = false
 
-    // 上下滑调值状态
+    // 拖动换档状态
     private var downX = 0f
     private var downY = 0f
     private var onSelectedCell = false
     private var gestureMode = 0 // 0=未定 1=纵向 2=横向(换档)
-    private var stepAccumulator = 0f
+    private var dragDistance = 0f   // 横向拖动的原始像素距离
+    private var previewSteps = 0    // 拖动过程中按 round(距离/步长) 算出的档数
+    private var committedSteps = 0  // 已经实际应用到回调的档数
 
     private class Cell(val root: LinearLayout, val title: TextView, val value: TextView)
 
@@ -116,8 +118,9 @@ class ControlStrip @JvmOverloads constructor(
             cells[item.id] = cell
             row.addView(cell.root)
         }
-        // 左右各加半屏占位，让首尾项也能停到正中
-        val pad = (resources.displayMetrics.widthPixels / 2f).toInt()
+        // 左右各留出"半屏 - 半格"的占位，让首尾项也能停到正中；格子少时也不会显得空旷
+        val half = (resources.displayMetrics.widthPixels / 2f).toInt()
+        val pad = (half - 31.dp).coerceAtLeast(0)
         row.setPadding(pad, 0, pad, 0)
         selectedIndex = -1
         val idx = selectId?.let { id -> newItems.indexOfFirst { it.id == id } } ?: -1
@@ -143,21 +146,21 @@ class ControlStrip @JvmOverloads constructor(
         val title = TextView(context).apply {
             text = item.title
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
             gravity = Gravity.CENTER
         }
         val value = TextView(context).apply {
             text = item.valueText
             setTextColor(Color.parseColor("#B3FFFFFF"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             gravity = Gravity.CENTER
             setTypeface(typeface, Typeface.BOLD)
         }
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(72.dp, LayoutParams.MATCH_PARENT)
-            setPadding(0, 8.dp, 0, 8.dp)
+            layoutParams = LinearLayout.LayoutParams(62.dp, LayoutParams.MATCH_PARENT)
+            setPadding(0, 4.dp, 0, 4.dp)
             addView(title)
             addView(value)
             isClickable = true
@@ -218,8 +221,8 @@ class ControlStrip @JvmOverloads constructor(
             c.value.setTextColor(
                 if (isSel) Color.WHITE else Color.parseColor("#B3FFFFFF")
             )
-            val scale = if (isSel) 1.18f else 0.86f
-            val alpha = if (isSel) 1f else 0.55f
+            val scale = if (isSel) 1.15f else 0.95f
+            val alpha = if (isSel) 1f else 0.8f
             if (animate) {
                 c.root.animate().scaleX(scale).scaleY(scale).alpha(alpha).setDuration(160L).start()
             } else {
@@ -245,7 +248,9 @@ class ControlStrip @JvmOverloads constructor(
                 downY = ev.y
                 onSelectedCell = isInsideSelectedCell(ev.x, ev.y)
                 gestureMode = 0
-                stepAccumulator = 0f
+                dragDistance = 0f
+                previewSteps = 0
+                committedSteps = 0
             }
             MotionEvent.ACTION_MOVE -> {
                 if (onSelectedCell && gestureMode == 0) {
@@ -275,37 +280,72 @@ class ControlStrip @JvmOverloads constructor(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (gestureMode == 0) return super.onTouchEvent(event)
         val item = items.getOrNull(selectedIndex)
+        val cell = items.getOrNull(selectedIndex)?.let { cells[it.id]?.root }
         when (event.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
-                val stepPx = 40f * density
+                val stepPx = STEP_PX_DP * density
                 if (gestureMode == 2) {
-                    // 横向：换档位，向左滑（dx 为负）= 下一档
-                    val dx = event.x - downX
-                    val steps = (-dx / stepPx).roundToInt() - stepAccumulator.toInt()
-                    if (steps != 0 && item != null) {
-                        stepAccumulator += steps
-                        applyStep(item, steps, horizontal = true)
+                    // 横向拖动：格子跟手偏移，并按距离实时预览档位
+                    dragDistance = event.x - downX
+                    cell?.translationX = dragDistance * 0.55f
+                    val steps = (-dragDistance / stepPx).roundToInt()
+                    if (steps != previewSteps && item != null) {
+                        previewSteps = steps
+                        applyStep(item, steps - committedSteps, horizontal = true)
+                        committedSteps = steps
                     }
                 } else {
                     // 纵向：有强度则调强度，否则换档位
                     val dy = event.y - downY
-                    val steps = (-dy / stepPx).roundToInt() - stepAccumulator.toInt()
-                    if (steps != 0 && item != null) {
-                        stepAccumulator += steps
+                    val steps = (-dy / stepPx).roundToInt()
+                    if (steps != previewSteps && item != null) {
+                        val delta = steps - committedSteps
+                        previewSteps = steps
+                        committedSteps = steps
                         if (hasStrength?.invoke(item) == true) {
-                            onStrengthDelta?.invoke(item, steps * 10)
+                            onStrengthDelta?.invoke(item, delta * 10)
                         } else {
-                            applyStep(item, steps, horizontal = false)
+                            applyStep(item, delta, horizontal = false)
                         }
                     }
                 }
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_UP -> {
+                // 松手吸附：按拖动距离换算成档数，不足一档的 SNAPSHOT_RATIO 部分弹回（撤销预览）
+                val stepPx = STEP_PX_DP * density
+                val raw = if (gestureMode == 2) -dragDistance / stepPx else previewSteps.toFloat()
+                val whole = raw.toInt()
+                val frac = abs(raw - whole)
+                var final = whole
+                if (frac >= SNAPSHOT_RATIO) final = if (raw > 0) whole + 1 else whole - 1
+                // 预览已经走过了 committedSteps 档，这里补齐或撤销到 final
+                if (item != null && final != committedSteps) {
+                    applyStep(item, final - committedSteps, horizontal = gestureMode == 2)
+                }
+                cell?.animate().translationX(0f).setDuration(140L).start()
                 gestureMode = 0
                 onSelectedCell = false
+                dragDistance = 0f
+                previewSteps = 0
+                committedSteps = 0
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                cell?.animate().translationX(0f).setDuration(140L).start()
+                gestureMode = 0
+                onSelectedCell = false
+                dragDistance = 0f
+                previewSteps = 0
+                committedSteps = 0
             }
         }
         return true
+    }
+
+    private companion object {
+        /** 换一档需要拖动的距离（dp），越大越“重”。 */
+        const val STEP_PX_DP = 64f
+        /** 松手时拖动超过一档的这个比例才吸附到下一档，否则弹回。 */
+        const val SNAPSHOT_RATIO = 0.6f
     }
 
     private fun isInsideSelectedCell(x: Float, y: Float): Boolean {

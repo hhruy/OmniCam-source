@@ -37,7 +37,7 @@
             android:layout_marginBottom="16dp"
             android:text="@string/scan_hint"
             android:textColor="#B3FFFFFF"
-            android:textSize="14sp" />
+            android:textSize="12sp" />
 
         <FrameLayout
             android:layout_width="260dp"
@@ -62,12 +62,12 @@
         android:layout_gravity="top|center_horizontal"
         android:layout_marginTop="40dp"
         android:background="@drawable/bg_bm_pill"
-        android:paddingLeft="12dp"
-        android:paddingTop="6dp"
-        android:paddingRight="12dp"
-        android:paddingBottom="6dp"
+        android:paddingLeft="8dp"
+        android:paddingTop="3dp"
+        android:paddingRight="8dp"
+        android:paddingBottom="3dp"
         android:textColor="@android:color/white"
-        android:textSize="13sp"
+        android:textSize="12sp"
         android:textStyle="bold"
         android:visibility="gone" />
 
@@ -102,14 +102,21 @@
         android:paddingLeft="0dp"
         android:paddingTop="0dp"
         android:paddingRight="0dp"
-        android:paddingBottom="8dp">
+        android:paddingBottom="4dp">
 
         <!-- 常驻参数条：左右滑切换项目，选中项上下滑调值 -->
-        <com.example.omnicam.ControlStrip
-            android:id="@+id/controlStrip"
+        <LinearLayout
+            android:id="@+id/stripBar"
             android:layout_width="match_parent"
-            android:layout_height="58dp"
-            android:layout_marginTop="2dp" />
+            android:layout_height="48dp"
+            android:orientation="vertical">
+
+            <com.example.omnicam.ControlStrip
+                android:id="@+id/controlStrip"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:layout_marginTop="0dp" />
+        </LinearLayout>
 
         <!-- 分割线 -->
         <View
@@ -122,10 +129,10 @@
             android:id="@+id/primaryScroll"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
+            android:layout_marginTop="0dp"
             android:overScrollMode="never"
-            android:paddingLeft="8dp"
-            android:paddingRight="8dp"
+            android:paddingLeft="4dp"
+            android:paddingRight="4dp"
             android:scrollbars="none">
 
             <LinearLayout
@@ -140,16 +147,16 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
+            android:layout_marginTop="0dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingLeft="12dp"
-            android:paddingRight="12dp">
+            android:paddingLeft="8dp"
+            android:paddingRight="8dp">
 
             <ImageButton
                 android:id="@+id/thumbnail"
-                android:layout_width="56dp"
-                android:layout_height="56dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:background="@drawable/bg_thumb"
                 android:contentDescription="@string/last_photo"
                 android:padding="1dp"
@@ -166,14 +173,14 @@
 
                 <View
                     android:id="@+id/shutterRing"
-                    android:layout_width="78dp"
-                    android:layout_height="78dp"
+                    android:layout_width="68dp"
+                    android:layout_height="68dp"
                     android:background="@drawable/bg_shutter" />
 
                 <View
                     android:id="@+id/btnCapture"
-                    android:layout_width="62dp"
-                    android:layout_height="62dp"
+                    android:layout_width="54dp"
+                    android:layout_height="54dp"
                     android:layout_gravity="center"
                     android:background="@drawable/bg_shutter_core" />
             </FrameLayout>
@@ -185,19 +192,19 @@
 
             <TextView
                 android:id="@+id/modeText"
-                android:layout_width="56dp"
+                android:layout_width="48dp"
                 android:layout_height="wrap_content"
                 android:gravity="center"
                 android:text="@string/mode_photo"
                 android:textColor="@android:color/white"
-                android:textSize="13sp" />
+                android:textSize="12sp" />
         </LinearLayout>
 
         <!-- 模式切换 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="0dp"
             android:gravity="center"
             android:orientation="horizontal">
 
@@ -206,43 +213,43 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:background="?attr/selectableItemBackgroundBorderless"
-                android:paddingLeft="16dp"
-                android:paddingTop="6dp"
-                android:paddingRight="16dp"
-                android:paddingBottom="6dp"
+                android:paddingLeft="12dp"
+                android:paddingTop="3dp"
+                android:paddingRight="12dp"
+                android:paddingBottom="3dp"
                 android:text="@string/mode_photo"
                 android:textColor="@color/mode_text"
-                android:textSize="14sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/modeScan"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="14dp"
+                android:layout_marginStart="6dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
-                android:paddingLeft="16dp"
-                android:paddingTop="6dp"
-                android:paddingRight="16dp"
-                android:paddingBottom="6dp"
+                android:paddingLeft="12dp"
+                android:paddingTop="3dp"
+                android:paddingRight="12dp"
+                android:paddingBottom="3dp"
                 android:text="@string/mode_scan"
                 android:textColor="@color/mode_text"
-                android:textSize="14sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/modeDoc"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="14dp"
+                android:layout_marginStart="6dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
-                android:paddingLeft="16dp"
-                android:paddingTop="6dp"
-                android:paddingRight="16dp"
-                android:paddingBottom="6dp"
+                android:paddingLeft="12dp"
+                android:paddingTop="3dp"
+                android:paddingRight="12dp"
+                android:paddingBottom="3dp"
                 android:text="@string/mode_doc"
                 android:textColor="@color/mode_text"
-                android:textSize="14sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
@@ -263,9 +270,9 @@
             android:id="@+id/morePanelTitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:paddingLeft="16dp"
+            android:paddingLeft="12dp"
             android:paddingTop="10dp"
-            android:paddingRight="16dp"
+            android:paddingRight="12dp"
             android:paddingBottom="4dp"
             android:text="@string/more"
             android:textColor="#B3FFFFFF"
@@ -284,9 +291,9 @@
                 android:layout_height="wrap_content"
                 android:alignmentMode="alignBounds"
                 android:columnCount="4"
-                android:paddingLeft="8dp"
+                android:paddingLeft="4dp"
                 android:paddingTop="4dp"
-                android:paddingRight="8dp"
+                android:paddingRight="4dp"
                 android:paddingBottom="12dp"
                 android:useDefaultMargins="false" />
         </ScrollView>

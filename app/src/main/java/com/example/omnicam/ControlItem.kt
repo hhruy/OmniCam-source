@@ -25,9 +25,9 @@ enum class ControlKind(
     EDIT_LAYOUT(R.drawable.ic_edit, R.string.edit_layout, true);
 
     companion object {
-        /** 默认放在常用栏（底部横向滚动）的项目。 */
+        /** 默认放在常用栏（底部横向滚动）的项目。滤镜放最前面，一打开就能看到。 */
         val DEFAULT_PRIMARY: List<ControlKind> = listOf(
-            FLASH, FLIP, GRID, FILTER, WATERMARK
+            FILTER, FLASH, FLIP, GRID, WATERMARK
         )
 
         /** 默认收进“更多”面板的项目。 */
@@ -60,7 +60,10 @@ data class ControlLayout(
                 val parts = raw.split('|')
                 val primary = parts.getOrNull(0).orEmpty().split(',').mapNotNull { ControlKind.fromName(it.trim()) }
                 val more = parts.getOrNull(1).orEmpty().split(',').mapNotNull { ControlKind.fromName(it.trim()) }
-                sanitize(primary, more)
+                val layout = sanitize(primary, more)
+                // 旧版默认顺序（滤镜不在第一位）且用户没有自定义过 → 自动迁移到新默认
+                val legacyDefault = "FLASH,FLIP,GRID,FILTER,WATERMARK|TIMER,GALLERY_SCAN,HISTORY,SHARE,EDIT_LAYOUT"
+                if (raw.trim() == legacyDefault) DEFAULT else layout
             } catch (t: Throwable) {
                 DEFAULT
             }
