@@ -477,13 +477,34 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupControlStrip() {
         binding.controlStrip.onSelected = { item -> stripSelectedId = item.id }
+        // 纵向滑（非滤镜）和横向滑（所有可调项）都是换档位
         binding.controlStrip.onStep = { item, newIndex -> applyStripStep(item, newIndex) }
+        binding.controlStrip.onHorizontalStep = { item, newIndex -> applyStripStep(item, newIndex) }
+        // 只有滤镜有“强度”维度，纵向滑调强度
+        binding.controlStrip.hasStrength = { item -> item.id == ControlKind.FILTER.name }
+        binding.controlStrip.onStrengthDelta = { item, delta ->
+            if (item.id == ControlKind.FILTER.name && currentFilter != Filter.NONE) {
+                filterStrength = (filterStrength + delta).coerceIn(0, 100)
+                persistSettings()
+                updateWatermarkUi()
+            }
+        }
         binding.controlStrip.onTap = { item ->
             ControlKind.fromName(item.id)?.let { kind ->
                 when (kind) {
                     ControlKind.FLASH -> toggleFlash()
                     ControlKind.GRID -> toggleGrid()
-                    ControlKind.FILTER -> showFilterDialog()
+                    // 滤镜不再弹对话框：点击在原图和上一个滤镜之间快速切换
+                    ControlKind.FILTER -> {
+                        if (currentFilter != Filter.NONE) {
+                            currentFilter = Filter.NONE
+                        } else {
+                            currentFilter = lastNonNoneFilter
+                            if (filterStrength == 0) filterStrength = 100
+                        }
+                        persistSettings()
+                        updateWatermarkUi()
+                    }
                     ControlKind.WATERMARK -> showWatermarkDialog()
                     ControlKind.TIMER -> showTimerDialog()
                     else -> Unit
@@ -491,6 +512,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+
+    /** 记住用户上次选的非原图滤镜，点滤镜格时可快速切回去。 */
+    private var lastNonNoneFilter: Filter = Filter.VINTAGE
 
     /** 根据布局重建常用栏图标、更多面板图标和参数条。 */
     private fun rebuildControls() {
@@ -588,7 +612,10 @@ class MainActivity : AppCompatActivity() {
             ControlKind.FILTER -> {
                 val f = Filter.values().getOrNull(newIndex) ?: return
                 currentFilter = f
-                if (f != Filter.NONE && filterStrength == 0) filterStrength = 100
+                if (f != Filter.NONE) {
+                    lastNonNoneFilter = f
+                    if (filterStrength == 0) filterStrength = 100
+                }
                 persistSettings()
                 updateWatermarkUi()
             }
@@ -665,7 +692,17 @@ class MainActivity : AppCompatActivity() {
             ControlKind.FLASH -> toggleFlash()
             ControlKind.FLIP -> switchCamera()
             ControlKind.GRID -> toggleGrid()
-            ControlKind.FILTER -> showFilterDialog()
+            // 滤镜：在原图 ↔ 上次滤镜之间切换，不弹对话框；细调用参数条上的滑动
+            ControlKind.FILTER -> {
+                if (currentFilter != Filter.NONE) {
+                    currentFilter = Filter.NONE
+                } else {
+                    currentFilter = lastNonNoneFilter
+                    if (filterStrength == 0) filterStrength = 100
+                }
+                persistSettings()
+                updateWatermarkUi()
+            }
             ControlKind.WATERMARK -> showWatermarkDialog()
             ControlKind.TIMER -> showTimerDialog()
             ControlKind.GALLERY_SCAN -> { closeMorePanel(); pickImageForScan() }
@@ -1665,6 +1702,10 @@ class MainActivity : AppCompatActivity() {
         val savedTimer = prefs.getInt(KEY_TIMER, 0)
         timerSeconds = if (TIMER_OPTIONS.contains(savedTimer)) savedTimer else 0
         controlLayout = ControlLayout.deserialize(prefs.getString(KEY_CONTROL_LAYOUT, null))
+        val savedLastFilter = prefs.getString(KEY_LAST_FILTER, null)
+        lastNonNoneFilter = savedLastFilter?.let { n ->
+            try { Filter.valueOf(n) } catch (t: Throwable) { null }
+        }?.takeIf { it != Filter.NONE } ?: Filter.VINTAGE
     }
 
     private fun persistSettings() {
@@ -1675,6 +1716,7 @@ class MainActivity : AppCompatActivity() {
             .putString(KEY_WATERMARK_TEXT, watermarkText)
             .putBoolean(KEY_GRID, gridEnabled)
             .putInt(KEY_TIMER, timerSeconds)
+            .putString(KEY_LAST_FILTER, lastNonNoneFilter.name)
             .apply()
     }
 
@@ -1729,6 +1771,7 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_GRID = "grid_enabled"
         private const val KEY_TIMER = "timer_seconds"
         private const val KEY_CONTROL_LAYOUT = "control_layout"
+        private const val KEY_LAST_FILTER = "last_non_none_filter"
         private val TIMER_OPTIONS = intArrayOf(0, 3, 5, 10)
     }
 }

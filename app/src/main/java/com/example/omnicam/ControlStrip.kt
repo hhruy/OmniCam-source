@@ -47,6 +47,15 @@ class ControlStrip @JvmOverloads constructor(
     /** 用户在选中项上上下滑动，步进到了 [newIndex]（按 steps 顺序）。 */
     var onStep: ((item: Item, newIndex: Int) -> Unit)? = null
 
+    /** 用户在选中项上**横向**滑动，步进到了 [newIndex]（按 steps 顺序，向左滑 = 下一档）。 */
+    var onHorizontalStep: ((item: Item, newIndex: Int) -> Unit)? = null
+
+    /** 选中项是否有“强度”这个额外维度（例如滤镜强度 0~100%）。有则上下滑调强度，否则上下滑换档位。 */
+    var hasStrength: ((item: Item) -> Boolean)? = null
+
+    /** 用户在选中项上上下滑动调节强度，[delta] 为增减的百分点。 */
+    var onStrengthDelta: ((item: Item, delta: Int) -> Unit)? = null
+
     /** 用户点了一下已选中的项目。 */
     var onTap: ((item: Item) -> Unit)? = null
 
@@ -67,8 +76,8 @@ class ControlStrip @JvmOverloads constructor(
     // 上下滑调值状态
     private var downX = 0f
     private var downY = 0f
-    private var verticalCandidate = false
-    private var verticalActive = false
+    private var onSelectedCell = false
+    private var gestureMode = 0 // 0=未定 1=纵向 2=横向(换档)
     private var stepAccumulator = 0f
 
     private class Cell(val root: LinearLayout, val title: TextView, val value: TextView)
@@ -221,7 +230,12 @@ class ControlStrip @JvmOverloads constructor(
         }
     }
 
-    // ------------------------------------------------------------------ 触摸：上下滑调值
+    // ------------------------------------------------------------------ 触摸：选中格上滑动调值
+    //
+    // 在“选中格”范围内按下后：
+    //   - 横向滑 → 换档位（原图 → 黑白 → 复古 …），向左滑 = 下一档
+    //   - 纵向滑 → 若该项目有强度（滤镜）则调强度；否则换档位
+    // 在选中格之外按下：横向滑交给内部 HorizontalScrollView 滚动切换项目。
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
@@ -229,45 +243,66 @@ class ControlStrip @JvmOverloads constructor(
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.x
                 downY = ev.y
-                verticalCandidate = isInsideSelectedCell(ev.x, ev.y)
-                verticalActive = false
+                onSelectedCell = isInsideSelectedCell(ev.x, ev.y)
+                gestureMode = 0
                 stepAccumulator = 0f
             }
             MotionEvent.ACTION_MOVE -> {
-                if (verticalCandidate && !verticalActive) {
+                if (onSelectedCell && gestureMode == 0) {
                     val dx = ev.x - downX
                     val dy = ev.y - downY
-                    if (abs(dy) > touchSlop && abs(dy) > abs(dx)) {
-                        verticalActive = true
+                    val adx = abs(dx)
+                    val ady = abs(dy)
+                    if (ady > touchSlop && ady > adx) {
+                        gestureMode = 1
                         downY = ev.y
                         parent?.requestDisallowInterceptTouchEvent(true)
                         return true
                     }
-                    if (abs(dx) > touchSlop) {
-                        verticalCandidate = false
+                    if (adx > touchSlop) {
+                        gestureMode = 2
+                        downX = ev.x
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                        return true
                     }
                 }
             }
         }
-        return verticalActive
+        return gestureMode != 0
     }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (!verticalActive) return super.onTouchEvent(event)
+        if (gestureMode == 0) return super.onTouchEvent(event)
+        val item = items.getOrNull(selectedIndex)
         when (event.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
-                val dy = event.y - downY
                 val stepPx = 40f * density
-                val steps = (dy / stepPx).roundToInt() - stepAccumulator.toInt()
-                if (steps != 0) {
-                    stepAccumulator += steps
-                    applyStep(-steps) // 向上滑 = 增加
+                if (gestureMode == 2) {
+                    // 横向：换档位，向左滑（dx 为负）= 下一档
+                    val dx = event.x - downX
+                    val steps = (-dx / stepPx).roundToInt() - stepAccumulator.toInt()
+                    if (steps != 0 && item != null) {
+                        stepAccumulator += steps
+                        applyStep(item, steps, horizontal = true)
+                    }
+                } else {
+                    // 纵向：有强度则调强度，否则换档位
+                    val dy = event.y - downY
+                    val steps = (-dy / stepPx).roundToInt() - stepAccumulator.toInt()
+                    if (steps != 0 && item != null) {
+                        stepAccumulator += steps
+                        if (hasStrength?.invoke(item) == true) {
+                            onStrengthDelta?.invoke(item, steps * 10)
+                        } else {
+                            applyStep(item, steps, horizontal = false)
+                        }
+                    }
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                verticalActive = false
-                verticalCandidate = false
+                gestureMode = 0
+                onSelectedCell = false
             }
         }
         return true
@@ -284,13 +319,11 @@ class ControlStrip @JvmOverloads constructor(
     }
 
     /** 在 steps 顺序上步进 [delta] 格并回调。 */
-    private fun applyStep(delta: Int) {
-        if (selectedIndex !in items.indices) return
-        val item = items[selectedIndex]
+    private fun applyStep(item: Item, delta: Int, horizontal: Boolean) {
         if (item.steps.isEmpty()) return
         val newIndex = (item.currentStepIndex + delta).coerceIn(0, item.steps.lastIndex)
         if (newIndex == item.currentStepIndex) return
-        onStep?.invoke(item, newIndex)
+        if (horizontal) onHorizontalStep?.invoke(item, newIndex) else onStep?.invoke(item, newIndex)
     }
 
     private val Int.dp: Int
