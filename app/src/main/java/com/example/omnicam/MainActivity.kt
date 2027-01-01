@@ -170,6 +170,12 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         loadSettings()
+        // 旋转重建时恢复当前模式 / 参数条选中项 / 更多面板状态，避免转一下就回默认
+        savedInstanceState?.let { s ->
+            s.getString(STATE_MODE)?.let { name -> Mode.values().firstOrNull { it.name == name }?.let { mode = it } }
+            s.getString(STATE_STRIP)?.let { stripSelectedId = it }
+            morePanelOpen = s.getBoolean(STATE_MORE_OPEN, false)
+        }
 
         binding.btnGrantPermission.setOnClickListener {
             permissionLauncher.launch(Manifest.permission.CAMERA)
@@ -185,9 +191,13 @@ class MainActivity : AppCompatActivity() {
         }
         setupControlStrip()
         rebuildControls()
-        // 底栏高度确定后，把更多面板锚在它上方
+        // 底栏高度确定后，把更多面板锚在它上方；若旋转前是展开的，这里恢复展开
         binding.bottomBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (morePanelOpen) layoutMorePanelAboveBottomBar()
+        }
+        if (morePanelOpen) {
+            morePanelOpen = false
+            binding.bottomBar.post { openMorePanel() }
         }
         setupPreviewGestures()
 
@@ -222,9 +232,13 @@ class MainActivity : AppCompatActivity() {
 
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        // 倒计时中按返回先取消倒计时；更多面板打开时先收起；否则才退出
+        // 倒计时中按返回先取消倒计时；滤镜条/更多面板打开时先收起；否则才退出
         if (countdownJob?.isActive == true) {
             cancelCountdown()
+            return
+        }
+        if (filterBarOpen) {
+            closeFilterBar()
             return
         }
         if (morePanelOpen) {
@@ -232,6 +246,13 @@ class MainActivity : AppCompatActivity() {
             return
         }
         super.onBackPressed()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_MODE, mode.name)
+        outState.putString(STATE_STRIP, stripSelectedId)
+        outState.putBoolean(STATE_MORE_OPEN, morePanelOpen)
     }
 
     override fun onDestroy() {
@@ -494,17 +515,8 @@ class MainActivity : AppCompatActivity() {
                 when (kind) {
                     ControlKind.FLASH -> toggleFlash()
                     ControlKind.GRID -> toggleGrid()
-                    // 滤镜不再弹对话框：点击在原图和上一个滤镜之间快速切换
-                    ControlKind.FILTER -> {
-                        if (currentFilter != Filter.NONE) {
-                            currentFilter = Filter.NONE
-                        } else {
-                            currentFilter = lastNonNoneFilter
-                            if (filterStrength == 0) filterStrength = 100
-                        }
-                        persistSettings()
-                        updateWatermarkUi()
-                    }
+                    // 点滤镜格：展开/收起一排滤镜按钮
+                    ControlKind.FILTER -> toggleFilterBar()
                     ControlKind.WATERMARK -> showWatermarkDialog()
                     ControlKind.TIMER -> showTimerDialog()
                     else -> Unit
@@ -635,6 +647,80 @@ class MainActivity : AppCompatActivity() {
         binding.controlStrip.updateItem(stripItemFor(kind))
     }
 
+    // ---- 滤镜展开条
+
+    private var filterBarOpen = false
+
+    private fun toggleFilterBar() {
+        if (filterBarOpen) closeFilterBar() else openFilterBar()
+    }
+
+    private fun openFilterBar() {
+        filterBarOpen = true
+        rebuildFilterRow()
+        binding.filterBar.isVisible = true
+        binding.filterBar.alpha = 0f
+        binding.filterBar.animate().alpha(1f).setDuration(150L).start()
+        refreshControlStates()
+    }
+
+    private fun closeFilterBar() {
+        if (!filterBarOpen) return
+        filterBarOpen = false
+        binding.filterBar.animate().alpha(0f).setDuration(130L)
+            .withEndAction { if (!filterBarOpen) binding.filterBar.isVisible = false }
+            .start()
+        refreshControlStates()
+    }
+
+    /** 用当前所有滤镜生成一排文字按钮，当前滤镜高亮红色。 */
+    private fun rebuildFilterRow() {
+        binding.filterRow.removeAllViews()
+        for (f in Filter.values()) {
+            val tv = TextView(this).apply {
+                text = f.label
+                textSize = 12f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                gravity = android.view.Gravity.CENTER
+                setPadding(10.dp, 0, 10.dp, 0)
+                layoutParams = android.view.ViewGroup.MarginLayoutParams(
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                ).apply { marginEnd = 4.dp }
+                val out = android.util.TypedValue()
+                theme.resolveAttribute(android.R.attr.selectableItemBackground, out, true)
+                setBackgroundResource(out.resourceId)
+                isClickable = true
+                isFocusable = true
+            }
+            tv.setOnClickListener { selectFilter(f) }
+            binding.filterRow.addView(tv)
+        }
+        refreshFilterRowStates()
+    }
+
+    private fun refreshFilterRowStates() {
+        val accent = Color.parseColor("#FFE53935")
+        for (i in 0 until binding.filterRow.childCount) {
+            val tv = binding.filterRow.getChildAt(i) as? TextView ?: continue
+            val f = Filter.values().getOrNull(i) ?: continue
+            val isSel = f == currentFilter
+            tv.setTextColor(if (isSel) accent else Color.WHITE)
+            tv.alpha = if (isSel) 1f else 0.85f
+        }
+    }
+
+    private fun selectFilter(f: Filter) {
+        currentFilter = f
+        if (f != Filter.NONE) {
+            lastNonNoneFilter = f
+            if (filterStrength == 0) filterStrength = 100
+        }
+        persistSettings()
+        updateWatermarkUi()
+        refreshFilterRowStates()
+    }
+
     // ---- 创建图标按钮
 
     private fun makeControlButton(kind: ControlKind, inMorePanel: Boolean): android.widget.ImageView {
@@ -692,17 +778,8 @@ class MainActivity : AppCompatActivity() {
             ControlKind.FLASH -> toggleFlash()
             ControlKind.FLIP -> switchCamera()
             ControlKind.GRID -> toggleGrid()
-            // 滤镜：在原图 ↔ 上次滤镜之间切换，不弹对话框；细调用参数条上的滑动
-            ControlKind.FILTER -> {
-                if (currentFilter != Filter.NONE) {
-                    currentFilter = Filter.NONE
-                } else {
-                    currentFilter = lastNonNoneFilter
-                    if (filterStrength == 0) filterStrength = 100
-                }
-                persistSettings()
-                updateWatermarkUi()
-            }
+            // 滤镜：展开/收起一排滤镜按钮
+            ControlKind.FILTER -> toggleFilterBar()
             ControlKind.WATERMARK -> showWatermarkDialog()
             ControlKind.TIMER -> showTimerDialog()
             ControlKind.GALLERY_SCAN -> { closeMorePanel(); pickImageForScan() }
@@ -721,7 +798,7 @@ class MainActivity : AppCompatActivity() {
             val active = when (kind) {
                 ControlKind.FLASH -> flashOn && hasFlash
                 ControlKind.GRID -> gridEnabled
-                ControlKind.FILTER -> currentFilter != Filter.NONE
+                ControlKind.FILTER -> currentFilter != Filter.NONE || filterBarOpen
                 ControlKind.WATERMARK -> watermarkEnabled
                 ControlKind.TIMER -> timerSeconds > 0
                 else -> false
@@ -974,12 +1051,6 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.getDrawable(this, R.drawable.bg_shutter_doc)
         } else {
             ContextCompat.getDrawable(this, R.drawable.bg_shutter_core)
-        }
-        // 右下角文字提示当前模式对应的快门动作
-        binding.modeText.text = when (mode) {
-            Mode.SCAN -> getString(R.string.mode_scan)
-            Mode.DOC -> getString(R.string.scan_document)
-            Mode.PHOTO -> getString(R.string.capture)
         }
         // 扫码模式下闪光灯隐藏、滤镜/水印/定时禁用
         updateFlashState()
@@ -1800,6 +1871,9 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_TIMER = "timer_seconds"
         private const val KEY_CONTROL_LAYOUT = "control_layout"
         private const val KEY_LAST_FILTER = "last_non_none_filter"
+        private const val STATE_MODE = "state_mode"
+        private const val STATE_STRIP = "state_strip"
+        private const val STATE_MORE_OPEN = "state_more_open"
         private val TIMER_OPTIONS = intArrayOf(0, 3, 5, 10)
     }
 }

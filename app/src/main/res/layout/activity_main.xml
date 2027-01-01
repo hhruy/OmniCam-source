@@ -104,6 +104,25 @@
         android:paddingRight="0dp"
         android:paddingBottom="4dp">
 
+        <!-- 滤镜展开条：点滤镜图标时展开一排滤镜按钮 -->
+        <HorizontalScrollView
+            android:id="@+id/filterBar"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:overScrollMode="never"
+            android:paddingLeft="4dp"
+            android:paddingRight="4dp"
+            android:scrollbars="none"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/filterRow"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:gravity="center_vertical"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
         <!-- 常驻参数条：左右滑切换项目，选中项上下滑调值 -->
         <LinearLayout
             android:id="@+id/stripBar"
@@ -189,15 +208,6 @@
                 android:layout_width="0dp"
                 android:layout_height="1dp"
                 android:layout_weight="1" />
-
-            <TextView
-                android:id="@+id/modeText"
-                android:layout_width="48dp"
-                android:layout_height="wrap_content"
-                android:gravity="center"
-                android:text="@string/mode_photo"
-                android:textColor="@android:color/white"
-                android:textSize="12sp" />
         </LinearLayout>
 
         <!-- 模式切换 -->

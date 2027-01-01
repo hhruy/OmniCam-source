@@ -135,16 +135,6 @@
                 android:background="@drawable/bg_shutter_core" />
         </FrameLayout>
 
-        <TextView
-            android:id="@+id/modeText"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="0dp"
-            android:gravity="center"
-            android:text="@string/mode_photo"
-            android:textColor="@android:color/white"
-            android:textSize="11sp" />
-
         <Space
             android:layout_width="1dp"
             android:layout_height="0dp"
@@ -240,15 +230,33 @@
     <LinearLayout
         android:id="@+id/stripBar"
         android:layout_width="match_parent"
-        android:layout_height="48dp"
+        android:layout_height="wrap_content"
         android:layout_gravity="bottom"
         android:background="#D9000000"
         android:orientation="vertical">
 
+        <HorizontalScrollView
+            android:id="@+id/filterBar"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:overScrollMode="never"
+            android:paddingLeft="4dp"
+            android:paddingRight="4dp"
+            android:scrollbars="none"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/filterRow"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:gravity="center_vertical"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
         <com.example.omnicam.ControlStrip
             android:id="@+id/controlStrip"
             android:layout_width="match_parent"
-            android:layout_height="match_parent" />
+            android:layout_height="48dp" />
     </LinearLayout>
 
     <!-- 更多面板：横屏从左侧滑出，盖在左栏之上 -->
