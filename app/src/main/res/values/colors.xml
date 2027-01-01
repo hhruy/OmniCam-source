@@ -3,4 +3,5 @@
     <color name="bar_background">#99000000</color>
     <color name="scan_frame">#FFFFFFFF</color>
     <color name="thumb_background">#33FFFFFF</color>
+    <color name="ic_launcher_background">#000000</color>
 </resources>

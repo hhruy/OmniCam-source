@@ -15,14 +15,16 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 
-/** 拍照后可叠加的滤镜。 */
-enum class Filter(val label: String) {
+/** 拍照后可叠加的滤镜。lutAsset 不为空时使用 assets 中的 3D LUT 文件。 */
+enum class Filter(val label: String, val lutAsset: String? = null) {
     NONE("原图"),
     BLACK_WHITE("黑白"),
     VINTAGE("复古"),
     COOL("冷色"),
     WARM("暖色"),
-    HIGH_CONTRAST("高对比")
+    HIGH_CONTRAST("高对比"),
+    APPLE_LOG2("Apple Log 2", "luts/apple_log2.cube"),
+    MI_FANHUA("小米·繁华如梦", "luts/mi_fanhua.cube")
 }
 
 object ImageProcessor {
@@ -31,7 +33,16 @@ object ImageProcessor {
 
     /** 解码图片并按 EXIF 方向旋正，同时限制最大边长，避免大图占满内存。 */
     fun decodeWithRotation(path: String): Bitmap? {
-        var bitmap = BitmapFactory.decodeFile(path) ?: return null
+        // 先读尺寸，必要时用 inSampleSize 采样解码，避免超高清照片直接占满内存
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        var inSampleSize = 1
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            var maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+            while (maxSide / inSampleSize > MAX_DIMENSION) inSampleSize *= 2
+        }
+        val decodeOptions = BitmapFactory.Options().apply { this.inSampleSize = inSampleSize }
+        var bitmap = BitmapFactory.decodeFile(path, decodeOptions) ?: return null
 
         val matrix = Matrix()
         val orientation = try {
@@ -80,9 +91,13 @@ object ImageProcessor {
         return bitmap
     }
 
-    /** 用 ColorMatrix 实现滤镜，返回新的位图；原图为 NONE 时直接返回原图。 */
-    fun applyFilter(source: Bitmap, filter: Filter): Bitmap {
+    /** 应用滤镜：.cube 滤镜走 3D LUT，其余走 ColorMatrix；原图为 NONE 时直接返回原图。 */
+    fun applyFilter(context: Context, source: Bitmap, filter: Filter): Bitmap {
         if (filter == Filter.NONE) return source
+
+        filter.lutAsset?.let { asset ->
+            return applyLut(source, LutLoader.load(context, asset))
+        }
 
         val matrix = ColorMatrix()
         when (filter) {
@@ -110,6 +125,7 @@ object ImageProcessor {
                     )
                 )
             }
+            Filter.APPLE_LOG2, Filter.MI_FANHUA -> {}
         }
 
         val result = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
@@ -117,6 +133,111 @@ object ImageProcessor {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         paint.colorFilter = ColorMatrixColorFilter(matrix)
         canvas.drawBitmap(source, 0f, 0f, paint)
+        return result
+    }
+
+    /**
+     * 用 3D LUT 处理整张位图（三线性插值）。
+     * 按行分带处理，避免一次分配整张图的像素数组。
+     */
+    fun applyLut(source: Bitmap, lut: Lut3D): Bitmap {
+        val w = source.width
+        val h = source.height
+        val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+
+        val n = lut.size
+        val n2 = n * n
+        val maxIdx = n - 1
+        val range = (lut.domainMax - lut.domainMin).let { if (it == 0f) 1f else it }
+        val table = lut.table
+
+        // 预先为每个 8bit 通道值计算好 LUT 坐标与插值系数
+        val idx0 = IntArray(256)
+        val idx1 = IntArray(256)
+        val frac = FloatArray(256)
+        for (v in 0..255) {
+            val t = (((v / 255f) - lut.domainMin) / range).coerceIn(0f, 1f)
+            val pos = t * maxIdx
+            val i0 = pos.toInt().coerceAtMost(maxIdx)
+            idx0[v] = i0
+            idx1[v] = if (i0 < maxIdx) i0 + 1 else maxIdx
+            frac[v] = pos - i0
+        }
+
+        val bandRows = 32
+        val pixels = IntArray(w * minOf(bandRows, h))
+        var y = 0
+        while (y < h) {
+            val rows = minOf(bandRows, h - y)
+            val count = w * rows
+            source.getPixels(pixels, 0, w, 0, y, w, rows)
+
+            var i = 0
+            while (i < count) {
+                val c = pixels[i]
+                val rb = (c shr 16) and 0xFF
+                val gb = (c shr 8) and 0xFF
+                val bb = c and 0xFF
+
+                val r0 = idx0[rb]
+                val r1 = idx1[rb]
+                val dr = frac[rb]
+                val g0 = idx0[gb]
+                val g1 = idx1[gb]
+                val dg = frac[gb]
+                val b0 = idx0[bb]
+                val b1 = idx1[bb]
+                val db = frac[bb]
+
+                val i000 = (b0 * n2 + g0 * n + r0) * 3
+                val rOff = (r1 - r0) * 3
+                val gOff = (g1 - g0) * n * 3
+                val bOff = (b1 - b0) * n2 * 3
+                val i100 = i000 + rOff
+                val i010 = i000 + gOff
+                val i110 = i010 + rOff
+                val i001 = i000 + bOff
+                val i101 = i001 + rOff
+                val i011 = i001 + gOff
+                val i111 = i011 + rOff
+
+                // R 通道
+                var a00 = table[i000] + (table[i100] - table[i000]) * dr
+                var a10 = table[i010] + (table[i110] - table[i010]) * dr
+                var a01 = table[i001] + (table[i101] - table[i001]) * dr
+                var a11 = table[i011] + (table[i111] - table[i011]) * dr
+                var c00 = a00 + (a10 - a00) * dg
+                var c01 = a01 + (a11 - a01) * dg
+                val rv = c00 + (c01 - c00) * db
+
+                // G 通道
+                a00 = table[i000 + 1] + (table[i100 + 1] - table[i000 + 1]) * dr
+                a10 = table[i010 + 1] + (table[i110 + 1] - table[i010 + 1]) * dr
+                a01 = table[i001 + 1] + (table[i101 + 1] - table[i001 + 1]) * dr
+                a11 = table[i011 + 1] + (table[i111 + 1] - table[i011 + 1]) * dr
+                c00 = a00 + (a10 - a00) * dg
+                c01 = a01 + (a11 - a01) * dg
+                val gv = c00 + (c01 - c00) * db
+
+                // B 通道
+                a00 = table[i000 + 2] + (table[i100 + 2] - table[i000 + 2]) * dr
+                a10 = table[i010 + 2] + (table[i110 + 2] - table[i010 + 2]) * dr
+                a01 = table[i001 + 2] + (table[i101 + 2] - table[i001 + 2]) * dr
+                a11 = table[i011 + 2] + (table[i111 + 2] - table[i011 + 2]) * dr
+                c00 = a00 + (a10 - a00) * dg
+                c01 = a01 + (a11 - a01) * dg
+                val bv = c00 + (c01 - c00) * db
+
+                val ri = (rv.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+                val gi = (gv.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+                val bi = (bv.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
+                pixels[i] = (0xFF shl 24) or (ri shl 16) or (gi shl 8) or bi
+                i++
+            }
+
+            result.setPixels(pixels, 0, w, 0, y, w, rows)
+            y += rows
+        }
         return result
     }
 

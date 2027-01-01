@@ -5,7 +5,7 @@
 | 功能 | 说明 |
 | --- | --- |
 | 基础拍照 | 前后摄像头切换、闪光灯开关、预览、保存到相册 |
-| 滤镜 | 原图 / 黑白 / 复古 / 冷色 / 暖色 / 高对比 |
+| 滤镜 | 原图 / 黑白 / 复古 / 冷色 / 暖色 / 高对比，以及两个 3D LUT 滤镜：**Apple Log 2**（65³）、**小米·繁华如梦**（32³） |
 | 水印 | 可开关的时间水印 + 自定义文字水印 |
 | 扫码相机 | ML Kit 识别二维码、Code128/39/93、EAN/UPC、DataMatrix、PDF417；识别后可复制、打开链接、继续扫描 |
 | 文档扫描 | ML Kit Document Scanner：自动识别文档边缘并裁正，多页扫描，页面存相册、PDF 存下载文件夹 |
@@ -81,10 +81,14 @@ OmniCam/
 │     ├─ java/com/example/omnicam/
 │     │  ├─ MainActivity.kt         # 相机控制、模式切换、扫码弹窗、文档扫描
 │     │  ├─ ImageProcessor.kt       # 滤镜、水印、保存相册/下载
+│     │  ├─ Lut3D.kt                # .cube 3D LUT 解析与加载缓存
 │     │  └─ BarcodeAnalyzer.kt      # ML Kit 条码识别分析器
+│     ├─ assets/luts/               # apple_log2.cube、mi_fanhua.cube（3D LUT 滤镜文件）
 │     └─ res/
 │        ├─ layout/activity_main.xml
-│        ├─ drawable/…              # 按钮/取景框/图标
+│        ├─ drawable/…              # 按钮/取景框
+│        ├─ mipmap-…dpi/            # 应用图标（各分辨率 PNG）
+│        ├─ mipmap-anydpi-v26/      # 自适应图标配置
 │        └─ values/…                # 字符串、主题、颜色
 ├─ .github/workflows/build-apk.yml  # GitHub Actions：推送自动编译 APK
 ├─ gradle/wrapper/gradle-wrapper.properties
@@ -99,12 +103,14 @@ OmniCam/
 - Android Gradle Plugin 8.5.2，Gradle 8.7，Kotlin 1.9.24，compileSdk/targetSdk 34
 - CameraX 1.3.4
 - ML Kit 条码识别 17.2.0（内置模型，离线可用）
-- ML Kit 文档扫描 `play-services-mlkit-document-scanner:16.0.0-beta1`
+- ML Kit 文档扫描 `play-services-mlkit-document-scanner:16.0.0`
 
 ## 注意事项 / 已知限制
 
 1. **文档扫描依赖 Google Play 服务**：ML Kit Document Scanner 需要设备上有 Google Play 服务。没有 GMS 的国产机型上扫描界面无法启动，App 会自动退回普通拍照保存，不会崩溃。
 2. **滤镜和水印是拍照后处理**，不实时显示在预览画面上。
+   - 两个 LUT 滤镜（Apple Log 2 / 小米·繁华如梦）会在拍照后按像素做三线性插值。首次选择某个 LUT 时需要解析 .cube 文件（Apple 的 65³ 文件约 12MB，首次可能慢 1~3 秒），之后会缓存。LUT 文件会让 APK 体积增加几 MB。
+   - Apple Log 2 是给 Apple Log 素材转 Rec.709 用的 LUT，直接套在普通照片上颜色会明显变化，属于正常现象。
 3. 扫码识别在“扫码”模式下运行；同一结果不会重复弹窗，关闭弹窗后自动继续识别。
 4. 首次构建依赖需要联网下载（本工程生成环境没有 Android SDK 且无法联网，因此**尚未在本机实际编译验证**）。如果 Android Studio 报错，把报错信息发给我即可继续修复。
 

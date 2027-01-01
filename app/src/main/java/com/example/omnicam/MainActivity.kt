@@ -30,9 +30,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import com.example.omnicam.databinding.ActivityMainBinding
-import com.google.android.gms.mlkit.documentscanner.GmsDocumentScannerOptions
-import com.google.android.gms.mlkit.documentscanner.GmsDocumentScanning
-import com.google.android.gms.mlkit.documentscanner.GmsDocumentScanningResult
+import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import com.google.mlkit.vision.barcode.common.Barcode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -64,6 +64,8 @@ class MainActivity : AppCompatActivity() {
     private var currentFilter = Filter.NONE
     private var watermarkEnabled = false
     private var watermarkText = ""
+    private var cameraRequested = false
+    private var docScanInProgress = false
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -117,6 +119,15 @@ class MainActivity : AppCompatActivity() {
         loadThumbnail()
     }
 
+    override fun onResume() {
+        super.onResume()
+        // 用户可能刚从系统设置里打开相机权限，回来后自动启动相机
+        if (hasCameraPermission() && cameraProvider == null) {
+            binding.permissionLayout.isVisible = false
+            startCamera()
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         analyzer?.close()
@@ -136,8 +147,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startCamera() {
+        if (cameraRequested) return
+        cameraRequested = true
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
+            cameraRequested = false
+            if (isDestroyed) return@addListener
             try {
                 cameraProvider = future.get()
                 bindUseCases()
@@ -149,6 +164,23 @@ class MainActivity : AppCompatActivity() {
 
     private fun bindUseCases() {
         val provider = cameraProvider ?: return
+
+        // 先确认要用的摄像头存在，再解绑旧的，避免"解绑后绑定失败导致黑屏"
+        var selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
+        if (!provider.hasCamera(selector)) {
+            val fallback = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+                CameraSelector.LENS_FACING_FRONT
+            } else {
+                CameraSelector.LENS_FACING_BACK
+            }
+            selector = CameraSelector.Builder().requireLensFacing(fallback).build()
+            if (!provider.hasCamera(selector)) {
+                toast(getString(R.string.camera_start_failed, "没有可用的摄像头"))
+                return
+            }
+            lensFacing = fallback
+            toast(R.string.no_other_camera)
+        }
 
         provider.unbindAll()
         imageAnalysis?.clearAnalyzer()
@@ -176,17 +208,6 @@ class MainActivity : AppCompatActivity() {
             imageAnalysis = analysis
             analyzer = newAnalyzer
             useCases.add(analysis)
-        }
-
-        val selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
-        if (!provider.hasCamera(selector)) {
-            lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
-                CameraSelector.LENS_FACING_FRONT
-            } else {
-                CameraSelector.LENS_FACING_BACK
-            }
-            toast(R.string.no_other_camera)
-            return
         }
 
         try {
@@ -279,9 +300,16 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.getMainExecutor(this),
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                    // 在开始处理前把滤镜/水印设置固定下来，避免处理过程中用户修改设置导致结果不一致
+                    val filter = currentFilter
+                    val wmEnabled = watermarkEnabled
+                    val wmText = watermarkText
+                    if (filter.lutAsset != null || wmEnabled) toast(R.string.saving)
                     lifecycleScope.launch {
                         try {
-                            val uri = withContext(Dispatchers.IO) { processAndSave(file) }
+                            val uri = withContext(Dispatchers.IO) {
+                                processAndSave(file, filter, wmEnabled, wmText)
+                            }
                             if (uri != null) {
                                 saveLastPhotoUri(uri)
                                 updateThumbnail(uri)
@@ -315,17 +343,35 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun processAndSave(file: File): Uri? {
-        val bitmap = ImageProcessor.decodeWithRotation(file.absolutePath) ?: return null
-        var result = ImageProcessor.applyFilter(bitmap, currentFilter)
-        if (watermarkEnabled) {
+    private fun processAndSave(
+        file: File,
+        filter: Filter,
+        wmEnabled: Boolean,
+        wmText: String
+    ): Uri? {
+        val decoded = ImageProcessor.decodeWithRotation(file.absolutePath) ?: return null
+        var result = ImageProcessor.applyFilter(this, decoded, filter)
+        if (result !== decoded) decoded.recycle()
+        if (wmEnabled) {
             val lines = mutableListOf<String>()
             lines.add(SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date()))
-            if (watermarkText.isNotBlank()) lines.add(watermarkText)
-            result = ImageProcessor.drawWatermark(result, lines)
+            if (wmText.isNotBlank()) {
+                // 自定义水印支持换行，逐行绘制
+                wmText.split('\n')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .forEach { lines.add(it) }
+            }
+            val watermarked = ImageProcessor.drawWatermark(result, lines)
+            if (watermarked !== result) result.recycle()
+            result = watermarked
         }
         val name = "IMG_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".jpg"
-        return ImageProcessor.saveBitmapToGallery(this, result, name)
+        return try {
+            ImageProcessor.saveBitmapToGallery(this, result, name)
+        } finally {
+            result.recycle()
+        }
     }
 
     private fun showFilterDialog() {
@@ -359,7 +405,13 @@ class MainActivity : AppCompatActivity() {
             setText(watermarkText)
         }
         container.addView(enableSwitch)
-        container.addView(editText)
+        container.addView(
+            editText,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
 
         AlertDialog.Builder(this)
             .setTitle(R.string.watermark_title)
@@ -377,8 +429,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun onBarcodeScanned(barcode: Barcode) {
         if (isFinishing || isDestroyed) return
-        if (mode != Mode.SCAN) return
-        val value = barcode.rawValue ?: return
+        val value = barcode.rawValue
+        if (mode != Mode.SCAN || value == null) {
+            // 分析器识别后会自动暂停，这里确保异常情况下也能继续扫描
+            resumeScanning()
+            return
+        }
         val isUrl = value.startsWith("http://") || value.startsWith("https://")
 
         val builder = AlertDialog.Builder(this)
@@ -413,7 +469,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun openUri(uri: Uri) {
         try {
-            startActivity(Intent(Intent.ACTION_VIEW, uri))
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(intent)
         } catch (t: Throwable) {
             toast(R.string.open_link_failed)
         }
@@ -422,28 +481,47 @@ class MainActivity : AppCompatActivity() {
     // ---------------------------------------------------------------- 文档扫描
 
     private fun launchDocumentScanner() {
-        val options = GmsDocumentScannerOptions.Builder()
-            .setGalleryImportAllowed(true)
-            .setPageLimit(20)
-            .setResultFormats(
-                GmsDocumentScannerOptions.RESULT_FORMAT_JPEG,
-                GmsDocumentScannerOptions.RESULT_FORMAT_PDF
-            )
-            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
-            .build()
-        val scanner = GmsDocumentScanning.getClient(options)
-        scanner.getStartScanIntent(this)
-            .addOnSuccessListener { intentSender ->
-                docScanLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-            }
-            .addOnFailureListener { e ->
-                toast(getString(R.string.document_start_failed, e.message ?: ""))
-                // 没有 Google Play 服务的设备上退回普通拍照保存
-                capturePhoto()
-            }
+        if (docScanInProgress) return
+        docScanInProgress = true
+
+        try {
+            val options = GmsDocumentScannerOptions.Builder()
+                .setGalleryImportAllowed(true)
+                .setPageLimit(20)
+                .setResultFormats(
+                    GmsDocumentScannerOptions.RESULT_FORMAT_JPEG,
+                    GmsDocumentScannerOptions.RESULT_FORMAT_PDF
+                )
+                .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+                .build()
+            val scanner = GmsDocumentScanning.getClient(options)
+            scanner.getStartScanIntent(this)
+                .addOnSuccessListener { intentSender ->
+                    try {
+                        docScanLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                    } catch (t: Throwable) {
+                        docScanInProgress = false
+                        toast(getString(R.string.document_start_failed, t.message ?: t.javaClass.simpleName))
+                        // 没有 Google Play 服务的设备上退回普通拍照保存
+                        capturePhoto()
+                    }
+                }
+                .addOnFailureListener { e ->
+                    docScanInProgress = false
+                    toast(getString(R.string.document_start_failed, e.message ?: ""))
+                    // 没有 Google Play 服务的设备上退回普通拍照保存
+                    capturePhoto()
+                }
+        } catch (t: Throwable) {
+            // getClient 在个别设备上可能同步抛异常，同样退回普通拍照
+            docScanInProgress = false
+            toast(getString(R.string.document_start_failed, t.message ?: t.javaClass.simpleName))
+            capturePhoto()
+        }
     }
 
     private fun handleDocumentScanResult(resultCode: Int, data: Intent?) {
+        docScanInProgress = false
         if (resultCode != RESULT_OK || data == null) return
 
         val scanResult = try {

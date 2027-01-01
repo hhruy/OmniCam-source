@@ -1,5 +1,6 @@
 package com.example.omnicam
 
+import android.os.SystemClock
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
@@ -35,6 +36,8 @@ class BarcodeAnalyzer(private val onBarcode: (Barcode) -> Unit) : ImageAnalysis.
     var paused: Boolean = false
 
     private val busy = AtomicBoolean(false)
+    private var lastRawValue: String? = null
+    private var lastTriggeredAt = 0L
 
     override fun analyze(imageProxy: ImageProxy) {
         if (paused || !busy.compareAndSet(false, true)) {
@@ -48,22 +51,42 @@ class BarcodeAnalyzer(private val onBarcode: (Barcode) -> Unit) : ImageAnalysis.
             return
         }
         val inputImage = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
-        scanner.process(inputImage)
-            .addOnSuccessListener { barcodes ->
-                val barcode = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
-                if (barcode != null && !paused) {
-                    paused = true
-                    onBarcode(barcode)
+        try {
+            scanner.process(inputImage)
+                .addOnSuccessListener { barcodes ->
+                    val barcode = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
+                    if (barcode != null && !paused) {
+                        val value = barcode.rawValue
+                        val now = SystemClock.elapsedRealtime()
+                        val isRepeat = value != null &&
+                            value == lastRawValue &&
+                            now - lastTriggeredAt < SAME_CODE_COOLDOWN_MS
+                        if (!isRepeat) {
+                            lastRawValue = value
+                            lastTriggeredAt = now
+                            paused = true
+                            onBarcode(barcode)
+                        }
+                    }
                 }
-            }
-            .addOnCompleteListener {
-                busy.set(false)
-                imageProxy.close()
-            }
+                .addOnCompleteListener {
+                    busy.set(false)
+                    imageProxy.close()
+                }
+        } catch (t: Throwable) {
+            // 切换摄像头/模式时 scanner 可能刚好被关闭，避免崩溃
+            busy.set(false)
+            imageProxy.close()
+        }
     }
 
     fun resume() {
         paused = false
+    }
+
+    private companion object {
+        // 同一个码被识别后，短时间内不再重复弹出（避免关闭弹窗后立刻再次弹出）
+        const val SAME_CODE_COOLDOWN_MS = 1500L
     }
 
     fun close() {
