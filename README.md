@@ -1,14 +1,26 @@
 # 全能相机 OmniCam（Android）
 
-一个用 Kotlin + CameraX 编写的安卓相机 App，包含你要求的全部功能：
+一个用 Kotlin + CameraX 编写的安卓相机 App（当前版本 1.1），包含基础拍照、滤镜 / 水印、扫码和文档扫描。
 
 | 功能 | 说明 |
 | --- | --- |
-| 基础拍照 | 前后摄像头切换、闪光灯开关、预览、保存到相册 |
-| 滤镜 | 原图 / 黑白 / 复古 / 冷色 / 暖色 / 高对比，以及两个 3D LUT 滤镜：**Apple Log 2**（65³）、**小米·繁华如梦**（32³） |
-| 水印 | 可开关的时间水印 + 自定义文字水印 |
+| 基础拍照 | 前后摄像头切换、闪光灯开关、点击对焦、双指变焦、九宫格 + 水平仪、定时拍照、保存到相册 |
+| 滤镜 | 原图 / 黑白 / 复古 / 冷色 / 暖色 / 高对比，以及两个 3D LUT 滤镜：**Apple Log 2**（65³）、**小米·繁华如梦**（32³）；支持 0~100% 滤镜强度滑杆 |
+| 水印 | 可开关的时间水印 + 自定义多行文字水印 |
 | 扫码相机 | ML Kit 识别二维码、Code128/39/93、EAN/UPC、DataMatrix、PDF417；识别后可复制、打开链接、继续扫描 |
+| 相册识码 | 从系统相册选一张图片，识别其中的二维码 / 条形码；不需要存储权限 |
+| 扫码历史 | 自动记录最近 50 条识别结果，可回看、清空；同一码连续识别只更新时间 |
+| 拍完分享 | 拍完弹出“已保存到相册”提示并可立即分享；底部也有常驻分享按钮 |
 | 文档扫描 | ML Kit Document Scanner：自动识别文档边缘并裁正，多页扫描，页面存相册、PDF 存下载文件夹 |
+| 正式签名 | 支持通过 GitHub Secrets 注入正式签名，Actions 自动构建签名的 Release APK |
+
+## 界面布局
+
+- **顶部一横排（不常用工具，可左右滑动）**：闪光灯、前后翻转、网格 / 水平仪、定时拍照、相册识码、扫码历史。
+- **底部第一横排（常用功能，可选择）**：拍照、扫码、文档、滤镜、水印。
+- **底部第二行**：最近照片缩略图、快门按钮、分享按钮。
+- 选中的模式会加亮；滤镜 / 水印在扫码和文档模式下自动禁用；定时拍照只在拍照模式下可用。
+- 网格、定时、滤镜强度、水印、最近照片 URI 会保存在本地，下次打开 App 自动恢复。
 
 ## 环境要求
 
@@ -27,20 +39,63 @@
    cd OmniCam
    git init
    git add .
-   git commit -m "first commit"
+   git commit -m "OmniCam 1.1"
    git branch -M main
    git remote add origin https://github.com/你的用户名/你的仓库.git
    git push -u origin main
    ```
-3. 打开仓库的 **Actions** 页面，等待 "Build APK" 工作流跑完（约 3~5 分钟）。
-4. 点进这次运行，在页面底部 **Artifacts** 里下载 `OmniCam-apk`，解压后就是 `OmniCam.apk`，传到手机上安装即可（这是调试签名的 APK，可以直接安装）。
-5. 可选：给仓库打一个 `v` 开头的标签（如 `v1.0`）并推送，工作流会自动创建一个 Release，并把 `OmniCam.apk` 作为附件上传，方便直接下载：
+3. 打开仓库的 **Actions** 页面，等待 `Build APK` 工作流跑完（约 3~5 分钟）。
+4. 点进这次运行，在页面底部 **Artifacts** 里下载 `OmniCam-apk`，解压后就是 `OmniCam.apk`，传到手机上安装即可。
+   - **没有配置签名 Secrets**：输出的是 debug 签名 APK，可以直接安装。
+   - **四个签名 Secrets 都配置好**：输出的是正式签名的 Release APK。
+5. 可选：给仓库打一个 `v` 开头的标签（如 `v1.1`）并推送，工作流会自动创建一个 Release，并把 `OmniCam.apk` 作为附件上传：
    ```bash
-   git tag v1.0
-   git push origin v1.0
+   git tag v1.1
+   git push origin v1.1
    ```
 
-> 说明：云端编译使用 Gradle 官方 action 直接安装 Gradle 8.7，不依赖 `gradle-wrapper.jar`，所以推送后开箱即用。第一次运行会自动下载依赖，耗时稍长属正常。
+> 说明：云端编译使用 Gradle 官方 action 直接安装 Gradle 8.7，不依赖 `gradle-wrapper.jar`。第一次运行会自动下载依赖，耗时稍长属正常。
+
+### 配置正式签名（可选，但推荐）
+
+不配置签名也能编译、安装，但那是 debug 签名。要得到**正式签名的 Release APK**，按下面做一次即可：
+
+1. 用 JDK 17 的 `keytool` 生成签名文件（在工程目录外执行，不要把 `.jks` 提交到仓库）：
+   ```powershell
+   keytool -genkeypair -v -keystore OmniCam-release.jks -alias omnicam -keyalg RSA -keysize 2048 -validity 10000
+   ```
+   记住你输入的密钥库密码和密钥密码；`-alias` 这里是 `omnicam`，也可以换成别的名字。
+2. 把 `.jks` 转成 Base64 单行文本（Windows PowerShell）：
+   ```powershell
+   [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\OmniCam-release.jks")) | Set-Content -Encoding ascii .\OmniCam-release.jks.base64
+   ```
+   macOS / Linux 可以用：
+   ```bash
+   base64 < OmniCam-release.jks | tr -d '\n' > OmniCam-release.jks.base64
+   ```
+3. 打开 GitHub 仓库的 **Settings → Secrets and variables → Actions → New repository secret**，依次添加四个 Repository secret：
+
+   | Secret 名称 | 值 |
+   | --- | --- |
+   | `RELEASE_KEYSTORE_BASE64` | 上一步生成的 `.base64` 文件里的全部内容 |
+   | `RELEASE_KEYSTORE_PASSWORD` | 密钥库密码（keytool 提示的 store password） |
+   | `RELEASE_KEY_ALIAS` | 密钥别名，例如 `omnicam` |
+   | `RELEASE_KEY_PASSWORD` | 密钥密码（keytool 提示的 key password） |
+
+4. 推送一次代码，或到 Actions 页面手动运行 `Build APK`。四个 Secrets 都存在时，工作流会执行 `assembleRelease` 并生成签名后的 `dist/OmniCam.apk`；缺任意一个会自动回退到 debug APK。
+5. **首次安装注意**：如果手机上装过之前 debug 签名的旧版，需要先卸载旧版再安装签名 Release（两者签名不同，不能直接覆盖）。卸载会清掉 App 内的设置和扫码历史，相册里的照片不受影响。之后只要继续用同一个签名文件，就可以直接覆盖更新。
+
+> 密钥文件、Base64 文件和密码不要提交到 GitHub（`.gitignore` 已经忽略 `*.jks`、`*.keystore`、`*.base64`、`keystore.properties`）。密钥丢失后将无法再给同一个包名发布覆盖更新，只能卸载重装，请妥善备份。
+
+本地构建签名 Release 时可设置环境变量后执行：
+
+```powershell
+$env:RELEASE_KEYSTORE_FILE="C:\path\to\OmniCam-release.jks"
+$env:RELEASE_KEYSTORE_PASSWORD="密钥库密码"
+$env:RELEASE_KEY_ALIAS="omnicam"
+$env:RELEASE_KEY_PASSWORD="密钥密码"
+.\gradlew.bat assembleRelease
+```
 
 ## 如何用 Android Studio 编译运行
 
@@ -64,8 +119,18 @@
 
 ## 使用说明
 
-- **拍照**：打开底部“拍照”模式，点白色圆形快门；`滤镜`、`水印` 按钮在拍照后处理并保存。
-- **扫码**：切到“扫码”模式，把二维码/条形码放进白色方框；识别后弹窗显示内容，可复制或打开链接。
+- **拍照**：打开底部“拍照”模式，点白色圆形快门。
+  - 点预览画面任意位置可对焦，出现白色对焦框。
+  - 双指捏合可变焦，画面上方会短暂显示倍率。
+  - 顶部“网格/水平”可开关九宫格和水平仪；接近水平时中间的气泡会变绿。
+  - 顶部“定时”可选 3 / 5 / 10 秒；倒计时显示在画面中央，点屏幕或按返回/切到后台会取消。
+  - 顶部“闪光灯”在扫码模式下隐藏；没有闪光灯的前摄会显示“无闪光灯”。
+- **滤镜**：底部“滤镜”按钮打开选择框，选中滤镜后拖动下方滑杆调强度（0% 为原图，100% 为完整效果），点确定生效。拍照后的处理与保存会使用确定时的设置。
+- **水印**：底部“水印”按钮打开设置，可开关时间水印、输入自定义水印（支持换行）。
+- **扫码**：切到“扫码”模式，把二维码/条形码放进白色方框。识别后弹窗显示内容，可复制、打开链接（URL 时）或继续扫描；扫过的结果自动进入扫码历史。
+- **相册识码**：点顶部“相册识码”，从系统相册选一张图，识别结果会进入扫码历史。扫码模式下也可以使用，相册识别期间会先暂停相机扫码。
+- **扫码历史**：点顶部“扫码历史”，列表按时间倒序显示最近 50 条；点某一条可再次查看结果，点“清空”会二次确认。
+- **分享**：拍照保存完成后，底部“分享”按钮可用；屏幕下方的“已保存到相册”提示里也有“分享”。分享的是最近一次保存到相册的照片。
 - **文档**：切到“文档”模式，点“扫描”，按提示拍摄文档页面；可多页，结束后页面自动存相册，PDF 存到 `Download/OmniCam`。
 - **照片保存位置**：`Pictures/OmniCam`。
 - 左下角缩略图显示最近一张照片，点击可打开查看。
@@ -75,22 +140,24 @@
 ```
 OmniCam/
 ├─ app/
-│  ├─ build.gradle.kts              # 依赖与构建配置
+│  ├─ build.gradle.kts              # 依赖与构建配置（含 Release 签名读取）
 │  └─ src/main/
 │     ├─ AndroidManifest.xml
 │     ├─ java/com/example/omnicam/
-│     │  ├─ MainActivity.kt         # 相机控制、模式切换、扫码弹窗、文档扫描
-│     │  ├─ ImageProcessor.kt       # 滤镜、水印、保存相册/下载
+│     │  ├─ MainActivity.kt         # 相机控制、模式切换、拍照/扫码/文档/手势/设置
+│     │  ├─ ImageProcessor.kt       # 滤镜强度混合、水印、相册识码解码、保存相册/下载
 │     │  ├─ Lut3D.kt                # .cube 3D LUT 解析与加载缓存
-│     │  └─ BarcodeAnalyzer.kt      # ML Kit 条码识别分析器
+│     │  ├─ BarcodeAnalyzer.kt      # ML Kit 相机扫码分析器
+│     │  ├─ GridLevelOverlay.kt     # 九宫格 + 水平仪自定义 View
+│     │  └─ ScanHistory.kt          # 扫码历史本地保存（SharedPreferences JSON）
 │     ├─ assets/luts/               # apple_log2.cube、mi_fanhua.cube（3D LUT 滤镜文件）
 │     └─ res/
 │        ├─ layout/activity_main.xml
-│        ├─ drawable/…              # 按钮/取景框
+│        ├─ drawable/…              # 按钮/取景框/对焦框
 │        ├─ mipmap-…dpi/            # 应用图标（各分辨率 PNG）
 │        ├─ mipmap-anydpi-v26/      # 自适应图标配置
 │        └─ values/…                # 字符串、主题、颜色
-├─ .github/workflows/build-apk.yml  # GitHub Actions：推送自动编译 APK
+├─ .github/workflows/build-apk.yml  # GitHub Actions：自动编译 APK（可选正式签名）
 ├─ gradle/wrapper/gradle-wrapper.properties
 ├─ gradlew / gradlew.bat
 ├─ setup-wrapper.ps1                # 下载缺失的 gradle-wrapper.jar
@@ -104,19 +171,24 @@ OmniCam/
 - CameraX 1.3.4
 - ML Kit 条码识别 17.2.0（内置模型，离线可用）
 - ML Kit 文档扫描 `play-services-mlkit-document-scanner:16.0.0-beta1`
+- 最低系统 Android 10（API 29）
 
 ## 注意事项 / 已知限制
 
 1. **文档扫描依赖 Google Play 服务**：ML Kit Document Scanner 需要设备上有 Google Play 服务。没有 GMS 的国产机型上扫描界面无法启动，App 会自动退回普通拍照保存，不会崩溃。
-2. **滤镜和水印是拍照后处理**，不实时显示在预览画面上。
-   - 两个 LUT 滤镜（Apple Log 2 / 小米·繁华如梦）会在拍照后按像素做三线性插值。首次选择某个 LUT 时需要解析 .cube 文件（Apple 的 65³ 文件约 12MB，首次可能慢 1~3 秒），之后会缓存。LUT 文件会让 APK 体积增加几 MB。
+2. **滤镜和水印是拍照后处理**，不实时显示在预览画面上。拍照开始时会把当前滤镜、强度、水印设置固定下来；处理后保存期间快门按钮会暂时禁用，完成后自动恢复。
+   - 两个 LUT 滤镜（Apple Log 2 / 小米·繁华如梦）会在拍照后按像素做三线性插值。首次选择某个 LUT 时需要解析 `.cube` 文件（Apple 的 65³ 文件约 12MB，首次可能慢 1~3 秒），之后会缓存。
    - Apple Log 2 是给 Apple Log 素材转 Rec.709 用的 LUT，直接套在普通照片上颜色会明显变化，属于正常现象。
-3. 扫码识别在“扫码”模式下运行；同一结果不会重复弹窗，关闭弹窗后自动继续识别。
-4. 首次构建依赖需要联网下载（本工程生成环境没有 Android SDK 且无法联网，因此**尚未在本机实际编译验证**）。如果 Android Studio 报错，把报错信息发给我即可继续修复。
+3. 扫码识别在“扫码”模式下运行；同一结果不会重复弹窗，关闭弹窗后自动继续识别。扫码历史只保存在本机，最多 50 条，卸载 App 或清除应用数据会清空。
+4. 相册识码使用系统照片选择器（Android 13+ 为系统 Photo Picker，低版本会回退到文件选择界面），不需要申请存储权限。
+5. 只有相机权限。扫码 / 文档扫描所需的 Google Play 服务由系统提供，如缺失会给出提示。
+6. 本工程生成环境没有 Android SDK 且无法联网，**尚未在本机实际编译验证**；请以 GitHub Actions 的构建结果为准。如果 Actions 或 Android Studio 报错，把报错信息发我即可继续修复。
 
 ## 可以继续加的功能
 
+- 连拍
 - 实时滤镜预览
-- 连拍 / 定时拍照 / 变焦手势
 - 图片编辑（裁剪、旋转）
-- 扫码历史记录
+- 水印位置 / 字体 / 大小自定义
+- 扫码历史搜索、导出或同步
+- 拍照后局部重做滤镜（目前只能重新拍下）

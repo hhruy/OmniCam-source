@@ -42,9 +42,8 @@ object ImageProcessor {
             while (maxSide / inSampleSize > MAX_DIMENSION) inSampleSize *= 2
         }
         val decodeOptions = BitmapFactory.Options().apply { this.inSampleSize = inSampleSize }
-        var bitmap = BitmapFactory.decodeFile(path, decodeOptions) ?: return null
+        val decoded = BitmapFactory.decodeFile(path, decodeOptions) ?: return null
 
-        val matrix = Matrix()
         val orientation = try {
             ExifInterface(path).getAttributeInt(
                 ExifInterface.TAG_ORIENTATION,
@@ -53,6 +52,55 @@ object ImageProcessor {
         } catch (t: Throwable) {
             ExifInterface.ORIENTATION_NORMAL
         }
+        val oriented = applyExifOrientation(decoded, orientation)
+        return limitBitmapSize(oriented, MAX_DIMENSION)
+    }
+
+    /**
+     * 从相册 Uri 解码图片，供“相册识码”使用。
+     * 通过双流读取（一次读尺寸、一次采样解码）控制内存，同时按 EXIF 方向旋正。
+     */
+    fun decodeBitmapFromUri(context: Context, uri: Uri, maxDimension: Int = 2048): Bitmap? {
+        val limit = maxDimension.coerceAtLeast(1)
+        val resolver = context.contentResolver
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        try {
+            resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        } catch (t: Throwable) {
+            return null
+        }
+
+        var inSampleSize = 1
+        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+            var maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+            while (maxSide / inSampleSize > limit) inSampleSize *= 2
+        }
+        val decodeOptions = BitmapFactory.Options().apply { this.inSampleSize = inSampleSize }
+        val decoded = try {
+            resolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, decodeOptions)
+            }
+        } catch (t: Throwable) {
+            null
+        } ?: return null
+
+        val orientation = try {
+            resolver.openInputStream(uri)?.use { stream ->
+                ExifInterface(stream).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: ExifInterface.ORIENTATION_NORMAL
+        } catch (t: Throwable) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
+        val oriented = applyExifOrientation(decoded, orientation)
+        return limitBitmapSize(oriented, limit)
+    }
+
+    private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+        val matrix = Matrix()
         when (orientation) {
             ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
             ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
@@ -73,30 +121,40 @@ object ImageProcessor {
                 bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true
             )
             if (rotated !== bitmap) bitmap.recycle()
-            bitmap = rotated
-        }
-
-        val maxSide = maxOf(bitmap.width, bitmap.height)
-        if (maxSide > MAX_DIMENSION) {
-            val scale = MAX_DIMENSION.toFloat() / maxSide
-            val scaled = Bitmap.createScaledBitmap(
-                bitmap,
-                (bitmap.width * scale).toInt().coerceAtLeast(1),
-                (bitmap.height * scale).toInt().coerceAtLeast(1),
-                true
-            )
-            if (scaled !== bitmap) bitmap.recycle()
-            bitmap = scaled
+            return rotated
         }
         return bitmap
     }
 
-    /** 应用滤镜：.cube 滤镜走 3D LUT，其余走 ColorMatrix；原图为 NONE 时直接返回原图。 */
-    fun applyFilter(context: Context, source: Bitmap, filter: Filter): Bitmap {
-        if (filter == Filter.NONE) return source
+    private fun limitBitmapSize(bitmap: Bitmap, maxDimension: Int): Bitmap {
+        val maxSide = maxOf(bitmap.width, bitmap.height)
+        if (maxSide <= maxDimension) return bitmap
+        val scale = maxDimension.toFloat() / maxSide
+        val scaled = Bitmap.createScaledBitmap(
+            bitmap,
+            (bitmap.width * scale).toInt().coerceAtLeast(1),
+            (bitmap.height * scale).toInt().coerceAtLeast(1),
+            true
+        )
+        if (scaled !== bitmap) bitmap.recycle()
+        return scaled
+    }
+
+    /**
+     * 应用滤镜：.cube 滤镜走 3D LUT，其余走 ColorMatrix；强度 0~1 会与原图混合。
+     * 原图为 NONE 或强度为 0 时直接返回原图。
+     */
+    fun applyFilter(
+        context: Context,
+        source: Bitmap,
+        filter: Filter,
+        strength: Float = 1f
+    ): Bitmap {
+        val amount = strength.coerceIn(0f, 1f)
+        if (filter == Filter.NONE || amount <= 0f) return source
 
         filter.lutAsset?.let { asset ->
-            return applyLut(source, LutLoader.load(context, asset))
+            return applyLut(source, LutLoader.load(context, asset), amount)
         }
 
         val matrix = ColorMatrix()
@@ -130,17 +188,25 @@ object ImageProcessor {
 
         val result = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(result)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        paint.colorFilter = ColorMatrixColorFilter(matrix)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            colorFilter = ColorMatrixColorFilter(matrix)
+            alpha = if (amount >= 1f) 255 else (amount * 255f + 0.5f).toInt()
+        }
+        if (amount < 1f) {
+            // 先铺原图，再按强度叠加上色后的图，得到原图与滤镜结果的混合
+            canvas.drawBitmap(source, 0f, 0f, null)
+        }
         canvas.drawBitmap(source, 0f, 0f, paint)
         return result
     }
 
     /**
-     * 用 3D LUT 处理整张位图（三线性插值）。
+     * 用 3D LUT 处理整张位图（三线性插值），并按 strength 与原图混合。
      * 按行分带处理，避免一次分配整张图的像素数组。
      */
-    fun applyLut(source: Bitmap, lut: Lut3D): Bitmap {
+    fun applyLut(source: Bitmap, lut: Lut3D, strength: Float = 1f): Bitmap {
+        val amount = strength.coerceIn(0f, 1f)
+        if (amount <= 0f) return source
         val w = source.width
         val h = source.height
         val result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -228,10 +294,20 @@ object ImageProcessor {
                 c01 = a01 + (a11 - a01) * dg
                 val bv = c00 + (c01 - c00) * db
 
-                val ri = (rv.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
-                val gi = (gv.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
-                val bi = (bv.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
-                pixels[i] = (0xFF shl 24) or (ri shl 16) or (gi shl 8) or bi
+                val lutR = rv.coerceIn(0f, 1f) * 255f
+                val lutG = gv.coerceIn(0f, 1f) * 255f
+                val lutB = bv.coerceIn(0f, 1f) * 255f
+
+                // strength < 1 时与原图线性混合，0% 就是原图
+                val outR = if (amount >= 1f) lutR else rb.toFloat() + (lutR - rb.toFloat()) * amount
+                val outG = if (amount >= 1f) lutG else gb.toFloat() + (lutG - gb.toFloat()) * amount
+                val outB = if (amount >= 1f) lutB else bb.toFloat() + (lutB - bb.toFloat()) * amount
+
+                val ri = (outR + 0.5f).toInt().coerceIn(0, 255)
+                val gi = (outG + 0.5f).toInt().coerceIn(0, 255)
+                val bi = (outB + 0.5f).toInt().coerceIn(0, 255)
+                val alpha = c and -0x1000000
+                pixels[i] = alpha or (ri shl 16) or (gi shl 8) or bi
                 i++
             }
 

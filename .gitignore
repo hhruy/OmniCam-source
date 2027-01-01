@@ -9,3 +9,13 @@
 .cxx
 local.properties
 app/build
+/dist
+
+# 正式签名文件与密码配置不要提交
+*.jks
+*.keystore
+*.base64
+*.b64
+keystore.properties
+signing.properties
+

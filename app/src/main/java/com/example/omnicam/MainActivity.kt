@@ -1,25 +1,43 @@
 package com.example.omnicam
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Bundle
 import android.util.Size
+import android.view.GestureDetector
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.Surface
+import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.Switch
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.AppCompatRadioButton
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -30,11 +48,16 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import com.example.omnicam.databinding.ActivityMainBinding
+import com.google.android.material.snackbar.Snackbar
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
-import com.google.mlkit.vision.barcode.common.Barcode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -43,6 +66,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import kotlin.math.atan2
 
 class MainActivity : AppCompatActivity() {
 
@@ -62,10 +86,78 @@ class MainActivity : AppCompatActivity() {
     private var flashOn = false
     private var hasFlash = false
     private var currentFilter = Filter.NONE
+    private var filterStrength = 100
     private var watermarkEnabled = false
     private var watermarkText = ""
+    private var gridEnabled = false
+    private var timerSeconds = 0
+
     private var cameraRequested = false
     private var docScanInProgress = false
+    private var activityResumed = false
+    private var levelSensorRegistered = false
+    private var photoProcessing = false
+
+    private var countdownJob: Job? = null
+    private var zoomHintJob: Job? = null
+
+    private var pinchZoomRatio = 1f
+    private var pinchMinZoomRatio = 1f
+    private var pinchMaxZoomRatio = 1f
+    private var multiTouchGesture = false
+
+    // ---------------------------------------------------------------- 手势与传感器
+
+    private val scaleGestureDetector by lazy {
+        ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                val state = camera?.cameraInfo?.zoomState?.value ?: return false
+                pinchZoomRatio = state.zoomRatio
+                pinchMinZoomRatio = state.minZoomRatio
+                pinchMaxZoomRatio = state.maxZoomRatio
+                return pinchMaxZoomRatio > pinchMinZoomRatio
+            }
+
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                val cam = camera ?: return false
+                val newRatio = (pinchZoomRatio * detector.scaleFactor)
+                    .coerceIn(pinchMinZoomRatio, pinchMaxZoomRatio)
+                if (newRatio != pinchZoomRatio) {
+                    pinchZoomRatio = newRatio
+                    cam.cameraControl.setZoomRatio(newRatio)
+                    showZoomHint(newRatio)
+                }
+                return true
+            }
+        })
+    }
+
+    private val tapGestureDetector by lazy {
+        GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (!multiTouchGesture && !scaleGestureDetector.isInProgress) {
+                    focusAt(e.x, e.y)
+                }
+                return true
+            }
+        })
+    }
+
+    private val levelListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            if (event.sensor.type != Sensor.TYPE_ACCELEROMETER || event.values.size < 2) return
+            val roll = Math.toDegrees(
+                atan2(event.values[0].toDouble(), event.values[1].toDouble())
+            ).toFloat()
+            binding.gridOverlay.setRollDegrees(roll)
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
+
+    // ---------------------------------------------------------------- ActivityResult 回调
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -82,11 +174,19 @@ class MainActivity : AppCompatActivity() {
             handleDocumentScanResult(result.resultCode, result.data)
         }
 
+    private val pickImageLauncher =
+        registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            onGalleryImagePicked(uri)
+        }
+
+    // ---------------------------------------------------------------- 生命周期
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         analysisExecutor = Executors.newSingleThreadExecutor()
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        loadSettings()
 
         binding.btnGrantPermission.setOnClickListener {
             permissionLauncher.launch(Manifest.permission.CAMERA)
@@ -94,23 +194,26 @@ class MainActivity : AppCompatActivity() {
         binding.modePhoto.setOnClickListener { setMode(Mode.PHOTO) }
         binding.modeScan.setOnClickListener { setMode(Mode.SCAN) }
         binding.modeDoc.setOnClickListener { setMode(Mode.DOC) }
-        binding.btnCapture.setOnClickListener {
-            when (mode) {
-                Mode.PHOTO -> capturePhoto()
-                Mode.SCAN -> {}
-                Mode.DOC -> launchDocumentScanner()
-            }
-        }
+        binding.btnCapture.setOnClickListener { onCaptureClicked() }
         binding.btnFlip.setOnClickListener { switchCamera() }
         binding.btnFlash.setOnClickListener { toggleFlash() }
         binding.btnFilter.setOnClickListener { showFilterDialog() }
         binding.btnWatermark.setOnClickListener { showWatermarkDialog() }
+        binding.btnGrid.setOnClickListener { toggleGrid() }
+        binding.btnTimer.setOnClickListener { showTimerDialog() }
+        binding.btnGalleryScan.setOnClickListener { pickImageForScan() }
+        binding.btnHistory.setOnClickListener { showScanHistoryDialog() }
+        binding.btnShare.setOnClickListener { shareLastPhoto() }
+        binding.countdownOverlay.setOnClickListener { cancelCountdown() }
         binding.thumbnail.setOnClickListener {
             lastPhotoUri()?.let { openUri(it) }
         }
+        setupPreviewGestures()
 
         updateModeUi()
         updateWatermarkUi()
+        updateGridUi()
+        updateShareState()
         if (hasCameraPermission()) {
             startCamera()
         } else {
@@ -121,19 +224,43 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        activityResumed = true
         // 用户可能刚从系统设置里打开相机权限，回来后自动启动相机
         if (hasCameraPermission() && cameraProvider == null) {
             binding.permissionLayout.isVisible = false
             startCamera()
         }
+        if (gridEnabled) startLevelSensor()
+    }
+
+    override fun onPause() {
+        activityResumed = false
+        cancelCountdown()
+        stopLevelSensor()
+        super.onPause()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        // 倒计时中按返回先取消倒计时，不要直接退出 App
+        if (countdownJob?.isActive == true) {
+            cancelCountdown()
+            return
+        }
+        super.onBackPressed()
     }
 
     override fun onDestroy() {
-        super.onDestroy()
+        stopLevelSensor()
+        countdownJob?.cancel()
+        countdownJob = null
+        zoomHintJob?.cancel()
+        zoomHintJob = null
         analyzer?.close()
         analyzer = null
         cameraProvider?.unbindAll()
         analysisExecutor.shutdown()
+        super.onDestroy()
     }
 
     // ---------------------------------------------------------------- 相机与权限
@@ -165,7 +292,7 @@ class MainActivity : AppCompatActivity() {
     private fun bindUseCases() {
         val provider = cameraProvider ?: return
 
-        // 先确认要用的摄像头存在，再解绑旧的，避免"解绑后绑定失败导致黑屏"
+        // 先确认要用的摄像头存在，再解绑旧的，避免“解绑后绑定失败导致黑屏”
         var selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
         if (!provider.hasCamera(selector)) {
             val fallback = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
@@ -248,6 +375,101 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ---------------------------------------------------------------- 预览手势
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupPreviewGestures() {
+        binding.previewView.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> multiTouchGesture = false
+                MotionEvent.ACTION_POINTER_DOWN -> multiTouchGesture = true
+            }
+            scaleGestureDetector.onTouchEvent(event)
+            tapGestureDetector.onTouchEvent(event)
+            true
+        }
+    }
+
+    private fun focusAt(x: Float, y: Float) {
+        val cam = camera ?: return
+        showFocusRing(x, y)
+        try {
+            val point = binding.previewView.meteringPointFactory.createPoint(x, y)
+            cam.cameraControl.startFocusAndMetering(FocusMeteringAction.Builder(point).build())
+        } catch (t: Throwable) {
+            // 个别摄像头不支持对焦测光，忽略即可，不影响拍照
+        }
+    }
+
+    private fun showFocusRing(x: Float, y: Float) {
+        val ring = binding.focusRing
+        val halfWidth = ring.layoutParams.width / 2f
+        val halfHeight = ring.layoutParams.height / 2f
+        ring.animate().cancel()
+        // 对焦框默认是 GONE，width 为 0，所以用固定布局尺寸计算中心点
+        ring.translationX = x - halfWidth
+        ring.translationY = y - halfHeight
+        ring.alpha = 1f
+        ring.isVisible = true
+        ring.animate()
+            .alpha(0f)
+            .setStartDelay(700L)
+            .setDuration(250L)
+            .withEndAction { ring.isVisible = false }
+            .start()
+    }
+
+    private fun showZoomHint(ratio: Float) {
+        binding.zoomIndicator.text = getString(R.string.zoom_value, ratio)
+        binding.zoomIndicator.isVisible = true
+        zoomHintJob?.cancel()
+        zoomHintJob = lifecycleScope.launch {
+            delay(1200L)
+            binding.zoomIndicator.isVisible = false
+        }
+    }
+
+    // ---------------------------------------------------------------- 九宫格与水平仪
+
+    private fun toggleGrid() {
+        gridEnabled = !gridEnabled
+        updateGridUi()
+        persistSettings()
+    }
+
+    private fun updateGridUi() {
+        binding.gridOverlay.isVisible = gridEnabled
+        binding.btnGrid.text = if (gridEnabled) {
+            getString(R.string.grid_on)
+        } else {
+            getString(R.string.grid_off)
+        }
+        binding.btnGrid.alpha = if (gridEnabled) 1f else 0.65f
+        if (!gridEnabled) {
+            stopLevelSensor()
+        } else if (activityResumed) {
+            startLevelSensor()
+        }
+    }
+
+    private fun startLevelSensor() {
+        if (levelSensorRegistered || !gridEnabled) return
+        val manager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
+        val accelerometer = manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+        levelSensorRegistered = manager.registerListener(
+            levelListener,
+            accelerometer,
+            SensorManager.SENSOR_DELAY_UI
+        )
+    }
+
+    private fun stopLevelSensor() {
+        if (!levelSensorRegistered) return
+        val manager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        manager?.unregisterListener(levelListener)
+        levelSensorRegistered = false
+    }
+
     // ---------------------------------------------------------------- 模式与界面
 
     private fun setMode(newMode: Mode) {
@@ -255,6 +477,7 @@ class MainActivity : AppCompatActivity() {
             updateModeUi()
             return
         }
+        cancelCountdown()
         mode = newMode
         updateModeUi()
         if (cameraProvider != null) bindUseCases()
@@ -262,7 +485,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateModeUi() {
         binding.scanOverlay.isVisible = mode == Mode.SCAN
-        binding.actionRow.isVisible = mode == Mode.PHOTO
         binding.btnCapture.isVisible = mode != Mode.SCAN
         binding.btnCapture.text = if (mode == Mode.DOC) {
             getString(R.string.scan_document)
@@ -270,10 +492,14 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.capture)
         }
         binding.btnFlash.isVisible = mode != Mode.SCAN
+        binding.btnFilter.isEnabled = mode == Mode.PHOTO
+        binding.btnWatermark.isEnabled = mode == Mode.PHOTO
+        binding.btnFilter.alpha = if (mode == Mode.PHOTO) 1f else 0.4f
+        binding.btnWatermark.alpha = if (mode == Mode.PHOTO) 1f else 0.4f
         binding.modePhoto.alpha = if (mode == Mode.PHOTO) 1f else 0.5f
         binding.modeScan.alpha = if (mode == Mode.SCAN) 1f else 0.5f
         binding.modeDoc.alpha = if (mode == Mode.DOC) 1f else 0.5f
-        if (mode == Mode.SCAN) analyzer?.resume()
+        updateTimerUi()
     }
 
     private fun updateWatermarkUi() {
@@ -282,75 +508,187 @@ class MainActivity : AppCompatActivity() {
         } else {
             getString(R.string.watermark_off)
         }
-        binding.btnFilter.text = getString(R.string.filter_label, currentFilter.label)
+        binding.btnFilter.text = when {
+            currentFilter == Filter.NONE -> getString(R.string.filter_default)
+            filterStrength < 100 -> getString(
+                R.string.filter_label_strength,
+                currentFilter.label,
+                filterStrength
+            )
+            else -> getString(R.string.filter_label, currentFilter.label)
+        }
+    }
+
+    private fun updateTimerUi() {
+        binding.btnTimer.text = if (timerSeconds > 0) {
+            getString(R.string.timer_on, timerSeconds)
+        } else {
+            getString(R.string.timer_off)
+        }
+        binding.btnTimer.alpha = when {
+            mode != Mode.PHOTO -> 0.4f
+            timerSeconds > 0 -> 1f
+            else -> 0.65f
+        }
+        binding.btnTimer.isEnabled = mode == Mode.PHOTO
+    }
+
+    private fun updateShareState() {
+        val hasPhoto = lastPhotoUri() != null
+        binding.btnShare.isEnabled = hasPhoto
+        binding.btnShare.alpha = if (hasPhoto) 1f else 0.4f
+    }
+
+    // ---------------------------------------------------------------- 定时拍照
+
+    private fun onCaptureClicked() {
+        when (mode) {
+            Mode.PHOTO -> {
+                if (timerSeconds > 0) startCountdown() else capturePhoto()
+            }
+            Mode.SCAN -> Unit
+            Mode.DOC -> launchDocumentScanner()
+        }
+    }
+
+    private fun showTimerDialog() {
+        val labels = TIMER_OPTIONS.map {
+            if (it == 0) {
+                getString(R.string.timer_disabled)
+            } else {
+                getString(R.string.timer_seconds_option, it)
+            }
+        }.toTypedArray()
+        val checked = TIMER_OPTIONS.indexOf(timerSeconds).let { if (it >= 0) it else 0 }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.choose_timer)
+            .setSingleChoiceItems(labels, checked) { dialog, which ->
+                timerSeconds = TIMER_OPTIONS[which]
+                updateTimerUi()
+                persistSettings()
+                dialog.dismiss()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun startCountdown() {
+        if (countdownJob?.isActive == true) return
+        val seconds = timerSeconds
+        if (seconds <= 0) {
+            capturePhoto()
+            return
+        }
+        binding.btnCapture.isEnabled = false
+        binding.countdownOverlay.isVisible = true
+        binding.countdownText.text = seconds.toString()
+        countdownJob = lifecycleScope.launch {
+            try {
+                for (remaining in seconds downTo 1) {
+                    binding.countdownText.text = remaining.toString()
+                    delay(1000L)
+                }
+            } finally {
+                binding.countdownOverlay.isVisible = false
+            }
+            if (!isFinishing && !isDestroyed) {
+                binding.btnCapture.isEnabled = true
+                capturePhoto()
+            }
+        }
+    }
+
+    private fun cancelCountdown() {
+        val job = countdownJob
+        countdownJob = null
+        if (job != null && job.isActive) job.cancel()
+        binding.countdownOverlay.isVisible = false
+        binding.btnCapture.isEnabled = !photoProcessing
     }
 
     // ---------------------------------------------------------------- 拍照
 
     private fun capturePhoto() {
+        if (photoProcessing) return
         val capture = imageCapture
         if (capture == null) {
             toast(getString(R.string.capture_failed, "相机未就绪"))
             return
         }
+        photoProcessing = true
+        binding.btnCapture.isEnabled = false
+        // 按下快门时固定滤镜/水印设置，避免拍照完成前修改设置导致结果和预期不一致
+        val filter = currentFilter
+        val strength = filterStrength
+        val wmEnabled = watermarkEnabled
+        val wmText = watermarkText
         val file = File(cacheDir, "capture_${System.currentTimeMillis()}.jpg")
         val options = ImageCapture.OutputFileOptions.Builder(file).build()
-        capture.takePicture(
-            options,
-            ContextCompat.getMainExecutor(this),
-            object : ImageCapture.OnImageSavedCallback {
-                override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                    // 在开始处理前把滤镜/水印设置固定下来，避免处理过程中用户修改设置导致结果不一致
-                    val filter = currentFilter
-                    val wmEnabled = watermarkEnabled
-                    val wmText = watermarkText
-                    if (filter.lutAsset != null || wmEnabled) toast(R.string.saving)
-                    lifecycleScope.launch {
-                        try {
-                            val uri = withContext(Dispatchers.IO) {
-                                processAndSave(file, filter, wmEnabled, wmText)
-                            }
-                            if (uri != null) {
-                                saveLastPhotoUri(uri)
-                                updateThumbnail(uri)
-                                toast(getString(R.string.saved_to_gallery))
-                            } else {
-                                toast(getString(R.string.save_failed))
-                            }
-                        } catch (t: Throwable) {
-                            toast(
-                                getString(
-                                    R.string.capture_failed,
-                                    t.message ?: t.javaClass.simpleName
+        try {
+            capture.takePicture(
+                options,
+                ContextCompat.getMainExecutor(this),
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                        if (filter != Filter.NONE || wmEnabled) toast(R.string.saving)
+                        lifecycleScope.launch {
+                            try {
+                                val uri = withContext(Dispatchers.IO) {
+                                    processAndSave(file, filter, wmEnabled, wmText, strength / 100f)
+                                }
+                                if (uri != null) {
+                                    saveLastPhotoUri(uri)
+                                    updateThumbnail(uri)
+                                    updateShareState()
+                                    showSavedSnackbar()
+                                } else {
+                                    toast(R.string.save_failed)
+                                }
+                            } catch (t: Throwable) {
+                                toast(
+                                    getString(
+                                        R.string.capture_failed,
+                                        t.message ?: t.javaClass.simpleName
+                                    )
                                 )
-                            )
-                        } finally {
-                            file.delete()
+                            } finally {
+                                file.delete()
+                                photoProcessing = false
+                                binding.btnCapture.isEnabled = true
+                            }
                         }
                     }
-                }
 
-                override fun onError(exception: ImageCaptureException) {
-                    file.delete()
-                    toast(
-                        getString(
-                            R.string.capture_failed,
-                            exception.message ?: exception.javaClass.simpleName
+                    override fun onError(exception: ImageCaptureException) {
+                        file.delete()
+                        photoProcessing = false
+                        binding.btnCapture.isEnabled = true
+                        toast(
+                            getString(
+                                R.string.capture_failed,
+                                exception.message ?: exception.javaClass.simpleName
+                            )
                         )
-                    )
+                    }
                 }
-            }
-        )
+            )
+        } catch (t: Throwable) {
+            file.delete()
+            photoProcessing = false
+            binding.btnCapture.isEnabled = true
+            toast(getString(R.string.capture_failed, t.message ?: t.javaClass.simpleName))
+        }
     }
 
     private fun processAndSave(
         file: File,
         filter: Filter,
         wmEnabled: Boolean,
-        wmText: String
+        wmText: String,
+        strength: Float
     ): Uri? {
         val decoded = ImageProcessor.decodeWithRotation(file.absolutePath) ?: return null
-        var result = ImageProcessor.applyFilter(this, decoded, filter)
+        var result = ImageProcessor.applyFilter(this, decoded, filter, strength)
         if (result !== decoded) decoded.recycle()
         if (wmEnabled) {
             val lines = mutableListOf<String>()
@@ -374,15 +712,90 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun showSavedSnackbar() {
+        Snackbar.make(binding.root, R.string.saved_to_gallery, Snackbar.LENGTH_LONG)
+            .setAction(R.string.share) { shareLastPhoto() }
+            .setAnchorView(binding.bottomBar)
+            .show()
+    }
+
     private fun showFilterDialog() {
         val filters = Filter.values()
-        val labels = filters.map { it.label }.toTypedArray()
+        val density = resources.displayMetrics.density
+        val pad = (20 * density).toInt()
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, 0)
+        }
+        val radioGroup = RadioGroup(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val buttons = ArrayList<RadioButton>(filters.size)
+        filters.forEach { filter ->
+            val button = AppCompatRadioButton(this).apply {
+                id = View.generateViewId()
+                text = filter.label
+                isChecked = filter == currentFilter
+            }
+            buttons.add(button)
+            radioGroup.addView(button)
+        }
+
+        val strengthLabel = TextView(this).apply {
+            text = getString(R.string.filter_strength, filterStrength)
+        }
+        val seekBar = SeekBar(this).apply {
+            max = 100
+            progress = filterStrength
+            isEnabled = currentFilter != Filter.NONE
+        }
+        val hint = TextView(this).apply {
+            text = getString(R.string.filter_strength_hint)
+            textSize = 12f
+        }
+        container.addView(radioGroup)
+        container.addView(strengthLabel)
+        container.addView(
+            seekBar,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        container.addView(hint)
+        // 滤镜较多，放在 ScrollView 里，小屏手机上滑杆也能完整显示
+        val scroll = ScrollView(this).apply {
+            addView(container)
+        }
+
+        var selected = currentFilter
+        var workingStrength = filterStrength
+        radioGroup.setOnCheckedChangeListener { _, checkedId ->
+            val index = buttons.indexOfFirst { it.id == checkedId }
+            if (index >= 0) {
+                selected = filters[index]
+                seekBar.isEnabled = selected != Filter.NONE
+            }
+        }
+        seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                workingStrength = progress
+                strengthLabel.text = getString(R.string.filter_strength, progress)
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
+
         AlertDialog.Builder(this)
             .setTitle(R.string.choose_filter)
-            .setSingleChoiceItems(labels, currentFilter.ordinal) { dialog, which ->
-                currentFilter = filters[which]
+            .setView(scroll)
+            .setPositiveButton(R.string.ok) { _, _ ->
+                currentFilter = selected
+                filterStrength = workingStrength
                 updateWatermarkUi()
-                dialog.dismiss()
+                persistSettings()
             }
             .setNegativeButton(R.string.cancel, null)
             .show()
@@ -420,6 +833,7 @@ class MainActivity : AppCompatActivity() {
                 watermarkEnabled = enableSwitch.isChecked
                 watermarkText = editText.text.toString().trim()
                 updateWatermarkUi()
+                persistSettings()
             }
             .setNegativeButton(R.string.cancel, null)
             .show()
@@ -435,30 +849,185 @@ class MainActivity : AppCompatActivity() {
             resumeScanning()
             return
         }
+        ScanHistory.add(this, value)
+        showBarcodeResultDialog(value, resumeAfterDismiss = true)
+    }
+
+    private fun showBarcodeResultDialog(value: String, resumeAfterDismiss: Boolean) {
+        if (isFinishing || isDestroyed) {
+            if (resumeAfterDismiss) resumeScanning()
+            return
+        }
         val isUrl = value.startsWith("http://") || value.startsWith("https://")
+        // 弹窗期间暂停当前分析器；相册识码时即使中途重建过分析器也能正确停住
+        if (resumeAfterDismiss) analyzer?.paused = true
 
         val builder = AlertDialog.Builder(this)
             .setTitle(R.string.scan_result_title)
             .setMessage(value)
             .setPositiveButton(R.string.copy) { _, _ ->
                 copyToClipboard(value)
-                resumeScanning()
+                if (resumeAfterDismiss) resumeScanning()
             }
-            .setNeutralButton(R.string.continue_scan) { _, _ -> resumeScanning() }
-            .setOnCancelListener { resumeScanning() }
+            .setOnCancelListener {
+                if (resumeAfterDismiss) resumeScanning()
+            }
         if (isUrl) {
             builder.setNegativeButton(R.string.open_link) { _, _ ->
                 openUri(Uri.parse(value))
-                resumeScanning()
+                if (resumeAfterDismiss) resumeScanning()
             }
         } else {
-            builder.setNegativeButton(R.string.close) { _, _ -> resumeScanning() }
+            builder.setNegativeButton(R.string.close) { _, _ ->
+                if (resumeAfterDismiss) resumeScanning()
+            }
+        }
+        if (resumeAfterDismiss) {
+            builder.setNeutralButton(R.string.continue_scan) { _, _ -> resumeScanning() }
         }
         builder.show()
     }
 
     private fun resumeScanning() {
         analyzer?.resume()
+    }
+
+    private fun resumeScanIfNeeded() {
+        if (mode == Mode.SCAN) analyzer?.resume()
+    }
+
+    private fun pickImageForScan() {
+        // 相册解码/识别期间先暂停相机扫码，避免同时弹出两个结果
+        if (mode == Mode.SCAN) analyzer?.paused = true
+        try {
+            pickImageLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        } catch (t: Throwable) {
+            resumeScanIfNeeded()
+            toast(getString(R.string.image_scan_failed, t.message ?: t.javaClass.simpleName))
+        }
+    }
+
+    private fun onGalleryImagePicked(uri: Uri?) {
+        if (uri == null) {
+            resumeScanIfNeeded()
+            return
+        }
+        scanBarcodeFromGallery(uri)
+    }
+
+    private fun scanBarcodeFromGallery(uri: Uri) {
+        toast(R.string.recognizing_image)
+        lifecycleScope.launch {
+            val bitmap = withContext(Dispatchers.IO) {
+                try {
+                    ImageProcessor.decodeBitmapFromUri(this@MainActivity, uri, 2048)
+                } catch (t: Throwable) {
+                    null
+                }
+            }
+            if (bitmap == null) {
+                toast(R.string.image_read_failed)
+                resumeScanIfNeeded()
+                return@launch
+            }
+            scanBarcodeInBitmap(bitmap)
+        }
+    }
+
+    private fun scanBarcodeInBitmap(bitmap: Bitmap) {
+        val scanner = BarcodeScanning.getClient(BarcodeAnalyzer.scannerOptions())
+        try {
+            scanner.process(InputImage.fromBitmap(bitmap, 0))
+                .addOnSuccessListener { barcodes ->
+                    if (isFinishing || isDestroyed) return@addOnSuccessListener
+                    val barcode = barcodes.firstOrNull { !it.rawValue.isNullOrBlank() }
+                    val value = barcode?.rawValue
+                    if (value != null) {
+                        ScanHistory.add(this, value)
+                        showBarcodeResultDialog(value, resumeAfterDismiss = mode == Mode.SCAN)
+                    } else {
+                        toast(R.string.no_barcode_found)
+                        resumeScanIfNeeded()
+                    }
+                }
+                .addOnFailureListener { error ->
+                    if (!isFinishing && !isDestroyed) {
+                        toast(
+                            getString(
+                                R.string.image_scan_failed,
+                                error.message ?: error.javaClass.simpleName
+                            )
+                        )
+                    }
+                    resumeScanIfNeeded()
+                }
+                .addOnCompleteListener {
+                    scanner.close()
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                }
+        } catch (t: Throwable) {
+            scanner.close()
+            if (!bitmap.isRecycled) bitmap.recycle()
+            resumeScanIfNeeded()
+            toast(getString(R.string.image_scan_failed, t.message ?: t.javaClass.simpleName))
+        }
+    }
+
+    private fun showScanHistoryDialog() {
+        val entries = ScanHistory.load(this)
+        if (entries.isEmpty()) {
+            toast(R.string.scan_history_empty)
+            return
+        }
+        // 在扫码模式下打开历史时先暂停相机识别，关闭历史后再恢复
+        val pauseScan = mode == Mode.SCAN
+        if (pauseScan) analyzer?.paused = true
+
+        val labels = entries.map { entry ->
+            val time = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+                .format(Date(entry.time))
+            val preview = entry.value.replace('\n', ' ').replace('\r', ' ')
+            getString(R.string.scan_history_item, time, preview)
+        }.toTypedArray()
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle(getString(R.string.scan_history_title, entries.size))
+            .setItems(labels) { _, which ->
+                showBarcodeResultDialog(
+                    entries[which].value,
+                    resumeAfterDismiss = pauseScan
+                )
+            }
+            .setNeutralButton(R.string.clear_history) { _, _ ->
+                confirmClearScanHistory(pauseScan)
+            }
+            .setNegativeButton(R.string.close) { _, _ ->
+                if (pauseScan) resumeScanning()
+            }
+        if (pauseScan) {
+            builder.setOnCancelListener { resumeScanning() }
+        }
+        builder.show()
+    }
+
+    private fun confirmClearScanHistory(resumeScan: Boolean) {
+        val builder = AlertDialog.Builder(this)
+            .setTitle(R.string.clear_history)
+            .setMessage(R.string.clear_history_confirm)
+            .setPositiveButton(R.string.ok) { _, _ ->
+                ScanHistory.clear(this)
+                toast(R.string.scan_history_cleared)
+                if (resumeScan) resumeScanning()
+            }
+            .setNegativeButton(R.string.cancel) { _, _ ->
+                if (resumeScan) resumeScanning()
+            }
+        if (resumeScan) {
+            builder.setOnCancelListener { resumeScanning() }
+        }
+        builder.show()
     }
 
     private fun copyToClipboard(text: String) {
@@ -475,6 +1044,27 @@ class MainActivity : AppCompatActivity() {
             startActivity(intent)
         } catch (t: Throwable) {
             toast(R.string.open_link_failed)
+        }
+    }
+
+    // ---------------------------------------------------------------- 分享
+
+    private fun shareLastPhoto() {
+        val uri = lastPhotoUri()
+        if (uri == null) {
+            toast(R.string.no_photo_to_share)
+            return
+        }
+        try {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "image/jpeg"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = ClipData.newUri(contentResolver, "photo", uri)
+            }
+            startActivity(Intent.createChooser(send, getString(R.string.share_photo)))
+        } catch (t: Throwable) {
+            toast(R.string.share_failed)
         }
     }
 
@@ -501,7 +1091,12 @@ class MainActivity : AppCompatActivity() {
                         docScanLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
                     } catch (t: Throwable) {
                         docScanInProgress = false
-                        toast(getString(R.string.document_start_failed, t.message ?: t.javaClass.simpleName))
+                        toast(
+                            getString(
+                                R.string.document_start_failed,
+                                t.message ?: t.javaClass.simpleName
+                            )
+                        )
                         // 没有 Google Play 服务的设备上退回普通拍照保存
                         capturePhoto()
                     }
@@ -515,7 +1110,12 @@ class MainActivity : AppCompatActivity() {
         } catch (t: Throwable) {
             // getClient 在个别设备上可能同步抛异常，同样退回普通拍照
             docScanInProgress = false
-            toast(getString(R.string.document_start_failed, t.message ?: t.javaClass.simpleName))
+            toast(
+                getString(
+                    R.string.document_start_failed,
+                    t.message ?: t.javaClass.simpleName
+                )
+            )
             capturePhoto()
         }
     }
@@ -580,7 +1180,36 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ---------------------------------------------------------------- 缩略图
+    // ---------------------------------------------------------------- 缩略图与设置
+
+    private fun loadSettings() {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val savedFilter = prefs.getString(KEY_FILTER, null)
+        if (savedFilter != null) {
+            currentFilter = try {
+                Filter.valueOf(savedFilter)
+            } catch (t: Throwable) {
+                Filter.NONE
+            }
+        }
+        filterStrength = prefs.getInt(KEY_FILTER_STRENGTH, 100).coerceIn(0, 100)
+        watermarkEnabled = prefs.getBoolean(KEY_WATERMARK_ENABLED, false)
+        watermarkText = prefs.getString(KEY_WATERMARK_TEXT, "") ?: ""
+        gridEnabled = prefs.getBoolean(KEY_GRID, false)
+        val savedTimer = prefs.getInt(KEY_TIMER, 0)
+        timerSeconds = if (TIMER_OPTIONS.contains(savedTimer)) savedTimer else 0
+    }
+
+    private fun persistSettings() {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putString(KEY_FILTER, currentFilter.name)
+            .putInt(KEY_FILTER_STRENGTH, filterStrength)
+            .putBoolean(KEY_WATERMARK_ENABLED, watermarkEnabled)
+            .putString(KEY_WATERMARK_TEXT, watermarkText)
+            .putBoolean(KEY_GRID, gridEnabled)
+            .putInt(KEY_TIMER, timerSeconds)
+            .apply()
+    }
 
     private fun saveLastPhotoUri(uri: Uri) {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
@@ -591,6 +1220,7 @@ class MainActivity : AppCompatActivity() {
     private fun lastPhotoUri(): Uri? =
         getSharedPreferences(PREFS, MODE_PRIVATE)
             .getString(KEY_LAST_PHOTO, null)
+            ?.takeIf { it.isNotBlank() }
             ?.let { Uri.parse(it) }
 
     private fun loadThumbnail() {
@@ -608,7 +1238,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadThumbnailBitmap(uri: Uri): android.graphics.Bitmap? = try {
+    private fun loadThumbnailBitmap(uri: Uri): Bitmap? = try {
         contentResolver.loadThumbnail(uri, Size(200, 200), null)
     } catch (t: Throwable) {
         null
@@ -625,5 +1255,12 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private const val PREFS = "omnicam_prefs"
         private const val KEY_LAST_PHOTO = "last_photo_uri"
+        private const val KEY_FILTER = "filter_name"
+        private const val KEY_FILTER_STRENGTH = "filter_strength"
+        private const val KEY_WATERMARK_ENABLED = "watermark_enabled"
+        private const val KEY_WATERMARK_TEXT = "watermark_text"
+        private const val KEY_GRID = "grid_enabled"
+        private const val KEY_TIMER = "timer_seconds"
+        private val TIMER_OPTIONS = intArrayOf(0, 3, 5, 10)
     }
 }

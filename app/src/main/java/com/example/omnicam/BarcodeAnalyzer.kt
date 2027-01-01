@@ -15,22 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 class BarcodeAnalyzer(private val onBarcode: (Barcode) -> Unit) : ImageAnalysis.Analyzer {
 
-    private val scanner = BarcodeScanning.getClient(
-        BarcodeScannerOptions.Builder()
-            .setBarcodeFormats(
-                Barcode.FORMAT_QR_CODE,
-                Barcode.FORMAT_CODE_128,
-                Barcode.FORMAT_CODE_39,
-                Barcode.FORMAT_CODE_93,
-                Barcode.FORMAT_EAN_13,
-                Barcode.FORMAT_EAN_8,
-                Barcode.FORMAT_UPC_A,
-                Barcode.FORMAT_UPC_E,
-                Barcode.FORMAT_DATA_MATRIX,
-                Barcode.FORMAT_PDF417
-            )
-            .build()
-    )
+    private val scanner = BarcodeScanning.getClient(scannerOptions())
 
     @Volatile
     var paused: Boolean = false
@@ -84,12 +69,30 @@ class BarcodeAnalyzer(private val onBarcode: (Barcode) -> Unit) : ImageAnalysis.
         paused = false
     }
 
-    private companion object {
+    companion object {
         // 同一个码被识别后，短时间内不再重复弹出（避免关闭弹窗后立刻再次弹出）
-        const val SAME_CODE_COOLDOWN_MS = 1500L
+        private const val SAME_CODE_COOLDOWN_MS = 1500L
+
+        /** 相机扫码和相册识码共用同一套码制配置。 */
+        fun scannerOptions(): BarcodeScannerOptions = BarcodeScannerOptions.Builder()
+            .setBarcodeFormats(
+                Barcode.FORMAT_QR_CODE,
+                Barcode.FORMAT_CODE_128,
+                Barcode.FORMAT_CODE_39,
+                Barcode.FORMAT_CODE_93,
+                Barcode.FORMAT_EAN_13,
+                Barcode.FORMAT_EAN_8,
+                Barcode.FORMAT_UPC_A,
+                Barcode.FORMAT_UPC_E,
+                Barcode.FORMAT_DATA_MATRIX,
+                Barcode.FORMAT_PDF417
+            )
+            .build()
     }
 
     fun close() {
+        // 先禁止回调，避免关闭过程中仍在途的识别结果再弹出一次
+        paused = true
         scanner.close()
     }
 }

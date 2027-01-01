@@ -10,10 +10,23 @@
     <string name="flash_on">闪光灯：开</string>
     <string name="no_flash">无闪光灯</string>
 
+    <string name="grid_off">网格/水平：关</string>
+    <string name="grid_on">网格/水平：开</string>
+    <string name="timer_off">定时：关</string>
+    <string name="timer_on">定时：%1$d秒</string>
+    <string name="choose_timer">定时拍照</string>
+    <string name="timer_disabled">关闭</string>
+    <string name="timer_seconds_option">%1$d 秒</string>
+    <string name="countdown_cancel">点击屏幕或按返回键取消</string>
+
     <string name="filter_label">滤镜：%1$s</string>
+    <string name="filter_label_strength">滤镜：%1$s %2$d%%</string>
     <string name="filter_default">滤镜：原图</string>
+    <string name="filter_strength">滤镜强度：%1$d%%</string>
+    <string name="filter_strength_hint">0% 为原图，100% 为完整效果</string>
     <string name="watermark_off">水印：关</string>
     <string name="watermark_on">水印：开</string>
+    <string name="zoom_value">%1$.1fx</string>
 
     <string name="capture">拍照</string>
     <string name="scan_document">扫描</string>
@@ -38,6 +51,25 @@
     <string name="continue_scan">继续扫描</string>
     <string name="copied">已复制到剪贴板</string>
     <string name="open_link_failed">无法打开链接</string>
+
+    <string name="gallery_scan">相册识码</string>
+    <string name="recognizing_image">正在识别图片中的码…</string>
+    <string name="no_barcode_found">没有识别到二维码或条形码</string>
+    <string name="image_read_failed">无法读取这张图片</string>
+    <string name="image_scan_failed">识别失败：%1$s</string>
+
+    <string name="scan_history">扫码历史</string>
+    <string name="scan_history_title">扫码历史（%1$d）</string>
+    <string name="scan_history_empty">暂无扫码记录</string>
+    <string name="scan_history_item">%1$s  %2$s</string>
+    <string name="clear_history">清空</string>
+    <string name="clear_history_confirm">确定要清空全部扫码历史吗？</string>
+    <string name="scan_history_cleared">已清空扫码历史</string>
+
+    <string name="share">分享</string>
+    <string name="share_photo">分享照片</string>
+    <string name="share_failed">无法分享这张照片</string>
+    <string name="no_photo_to_share">还没有可以分享的照片</string>
 
     <string name="saved_to_gallery">已保存到相册</string>
     <string name="saving">正在处理并保存…</string>

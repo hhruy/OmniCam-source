@@ -3,6 +3,19 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// 正式签名从环境变量读取，GitHub Actions 里对应 Secrets（见 README）。
+// 本地未设置时 Release 仍可构建为未签名包，CI 会自动改回 debug 包，保证始终有可安装 APK。
+val releaseKeystoreFile = System.getenv("RELEASE_KEYSTORE_FILE")
+    ?.takeIf { it.isNotBlank() }
+    ?.let { rootProject.file(it) }
+val releaseStorePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD")
+val releaseKeyAlias = System.getenv("RELEASE_KEY_ALIAS")
+val releaseKeyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+val releaseSigningReady = releaseKeystoreFile?.exists() == true &&
+    !releaseStorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank()
+
 android {
     namespace = "com.example.omnicam"
     compileSdk = 34
@@ -11,8 +24,20 @@ android {
         applicationId = "com.example.omnicam"
         minSdk = 29
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
+    }
+
+    signingConfigs {
+        val keystore = releaseKeystoreFile
+        if (releaseSigningReady && keystore != null) {
+            create("release") {
+                storeFile = keystore
+                storePassword = releaseStorePassword ?: ""
+                keyAlias = releaseKeyAlias ?: ""
+                keyPassword = releaseKeyPassword ?: ""
+            }
+        }
     }
 
     buildTypes {
@@ -22,6 +47,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            if (releaseSigningReady) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
