@@ -512,17 +512,17 @@ class SettingsActivity : AppCompatActivity() {
             toast(R.string.pro_unsupported)
             return
         }
-        val min = range.lower.coerceAtLeast(1)
-        val max = range.upper.coerceAtLeast(min + 1)
+        val isoMin = range.lower.coerceAtLeast(1)
+        val isoMax = range.upper.coerceAtLeast(isoMin + 1)
         val label = TextView(this).apply { text = "ISO $proIso" }
         val seek = SeekBar(this).apply {
             max = 100
-            progress = progressForIso(proIso, min, max)
+            progress = progressForIso(proIso, isoMin, isoMax)
         }
         var iso = proIso
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                iso = isoForProgress(progress, min, max)
+                iso = isoForProgress(progress, isoMin, isoMax)
                 label.text = "ISO $iso"
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
@@ -552,17 +552,17 @@ class SettingsActivity : AppCompatActivity() {
             toast(R.string.pro_unsupported)
             return
         }
-        val min = range.lower.coerceAtLeast(1L)
-        val max = range.upper.coerceAtLeast(min + 1L)
+        val isoMin = range.lower.coerceAtLeast(1L)
+        val isoMax = range.upper.coerceAtLeast(isoMin + 1L)
         val label = TextView(this).apply { text = getString(R.string.pro_value_ms, proExposureNs / 1_000_000f) }
         val seek = SeekBar(this).apply {
             max = 100
-            progress = progressForNs(proExposureNs, min, max)
+            progress = progressForNs(proExposureNs, isoMin, isoMax)
         }
         var ns = proExposureNs
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                ns = nsForProgress(progress, min, max)
+                ns = nsForProgress(progress, isoMin, isoMax)
                 label.text = getString(R.string.pro_value_ms, ns / 1_000_000f)
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
