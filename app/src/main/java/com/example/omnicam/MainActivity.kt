@@ -713,7 +713,7 @@ class MainActivity : AppCompatActivity() {
             val tv = TextView(this).apply {
                 text = f.label
                 textSize = 11f
-                setTypeface(Typeface.BOLD)
+                setTypeface(typeface, Typeface.BOLD)
                 gravity = Gravity.CENTER
                 maxLines = 1
                 setPadding(1.dp, 0, 1.dp, 0)
