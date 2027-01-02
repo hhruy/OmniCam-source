@@ -71,6 +71,23 @@
         android:textStyle="bold"
         android:visibility="gone" />
 
+    <!-- 视频录制计时 -->
+    <TextView
+        android:id="@+id/recordIndicator"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="72dp"
+        android:background="@drawable/bg_bm_pill"
+        android:paddingLeft="10dp"
+        android:paddingTop="4dp"
+        android:paddingRight="10dp"
+        android:paddingBottom="4dp"
+        android:textColor="#FFFF5252"
+        android:textSize="13sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <!-- 顶部实时参数状态牌（点击查看完整参数） -->
     <TextView
         android:id="@+id/btnStatusInfo"
@@ -262,6 +279,21 @@
                 android:paddingRight="12dp"
                 android:paddingBottom="3dp"
                 android:text="@string/mode_photo"
+                android:textColor="@color/mode_text"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/modeVideo"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:paddingLeft="12dp"
+                android:paddingTop="3dp"
+                android:paddingRight="12dp"
+                android:paddingBottom="3dp"
+                android:text="@string/mode_video"
                 android:textColor="@color/mode_text"
                 android:textSize="12sp"
                 android:textStyle="bold" />

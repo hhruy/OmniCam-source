@@ -4,9 +4,13 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureRequest
+import android.provider.MediaStore
 import android.graphics.Bitmap
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -33,6 +37,9 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.CaptureRequestOptions
+import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
@@ -42,6 +49,14 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCase
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.MediaStoreOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
@@ -58,7 +73,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -68,7 +85,7 @@ import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
-    private enum class Mode { PHOTO, SCAN, DOC }
+    private enum class Mode { PHOTO, VIDEO, SCAN, DOC }
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var analysisExecutor: ExecutorService
@@ -78,6 +95,11 @@ class MainActivity : AppCompatActivity() {
     private var imageCapture: ImageCapture? = null
     private var imageAnalysis: ImageAnalysis? = null
     private var analyzer: BarcodeAnalyzer? = null
+    private var videoCapture: VideoCapture<Recorder>? = null
+    private var recording: Recording? = null
+    private var recordTimerJob: Job? = null
+    private var recordStartedAt = 0L
+    private var recordStartPending = false
 
     private var lensFacing = CameraSelector.LENS_FACING_BACK
     private var mode = Mode.PHOTO
@@ -89,8 +111,20 @@ class MainActivity : AppCompatActivity() {
     private val previewPaint = Paint()
     private var watermarkEnabled = false
     private var watermarkText = ""
+    private var watermarkPosition = 0
+    private var watermarkSize = 100
+    private var watermarkAlpha = 100
     private var gridEnabled = false
+    private var gridStyle = GridLevelOverlay.STYLE_THIRDS
     private var timerSeconds = 0
+    private var aspectRatio = "4:3"
+    private var appliedAspect = ""
+    private var exposureIndex = 0
+    private var hiddenFilters: MutableSet<Filter> = HashSet()
+    private var proEnabled = false
+    private var proIso = 400
+    private var proExposureNs = 10_000_000L
+    private var proFocusDistance = 0f
 
     private var cameraRequested = false
     private var docScanInProgress = false
@@ -165,6 +199,15 @@ class MainActivity : AppCompatActivity() {
             onGalleryImagePicked(uri)
         }
 
+    /** 录音权限：同意后开始带声音录制，拒绝也继续录无声视频。 */
+    private val audioPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (recordStartPending) {
+                recordStartPending = false
+                startRecording(recordWithAudio = granted)
+            }
+        }
+
     // ---------------------------------------------------------------- 生命周期
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -196,9 +239,19 @@ class MainActivity : AppCompatActivity() {
             permissionLauncher.launch(Manifest.permission.CAMERA)
         }
         binding.modePhoto.setOnClickListener { setMode(Mode.PHOTO) }
+        binding.modeVideo.setOnClickListener { setMode(Mode.VIDEO) }
         binding.modeScan.setOnClickListener { setMode(Mode.SCAN) }
         binding.modeDoc.setOnClickListener { setMode(Mode.DOC) }
         binding.btnCapture.setOnClickListener { onCaptureClicked() }
+        // 拍照模式下长按快门连拍
+        binding.btnCapture.setOnLongClickListener {
+            if (mode == Mode.PHOTO && !photoProcessing) {
+                captureBurst()
+                true
+            } else {
+                false
+            }
+        }
         binding.btnStatusInfo.setOnClickListener { showCameraInfoDialog() }
         binding.countdownOverlay.setOnClickListener { cancelCountdown() }
         binding.thumbnail.setOnClickListener {
@@ -252,6 +305,17 @@ class MainActivity : AppCompatActivity() {
         startActivity(Intent(this, SettingsActivity::class.java))
     }
 
+    private fun openPhotoEditor() {
+        val uri = lastPhotoUri()
+        if (uri == null) {
+            toast(R.string.no_photo_to_share)
+            return
+        }
+        startActivity(
+            Intent(this, EditActivity::class.java).putExtra(EditActivity.EXTRA_URI, uri.toString())
+        )
+    }
+
     /** 设置界面里可能改了滤镜、水印、定时、九宫格或底部布局，回到取景页时按本地设置重新同步界面。 */
     private fun applySavedSettings() {
         loadSettings()
@@ -262,6 +326,9 @@ class MainActivity : AppCompatActivity() {
         updateTimerUi()
         if (filterBarOpen) rebuildFilterRow()
         applyPreviewFilter()
+        // 画幅比例改变需要重新绑定 ImageCapture 才会生效
+        if (cameraProvider != null && hasCameraPermission() && aspectRatio != appliedAspect) bindUseCases()
+        applyProMode()
     }
 
     override fun onResume() {
@@ -365,31 +432,54 @@ class MainActivity : AppCompatActivity() {
         }
 
         provider.unbindAll()
+        stopRecordingIfActive()
         imageAnalysis?.clearAnalyzer()
         analyzer?.close()
         analyzer = null
         imageAnalysis = null
+        videoCapture = null
+        imageCapture = null
 
         val preview = Preview.Builder().build()
         preview.setSurfaceProvider(binding.previewView.surfaceProvider)
+        val useCases = mutableListOf<UseCase>(preview)
 
-        val capture = ImageCapture.Builder()
-            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-            .build()
-        capture.targetRotation = binding.previewView.display?.rotation ?: Surface.ROTATION_0
-        imageCapture = capture
-
-        val useCases = mutableListOf<UseCase>(preview, capture)
-
-        if (mode == Mode.SCAN) {
-            val analysis = ImageAnalysis.Builder()
-                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+        if (mode == Mode.VIDEO) {
+            val recorder = Recorder.Builder()
+                .setQualitySelector(
+                    QualitySelector.from(
+                        Quality.FHD,
+                        FallbackStrategy.higherQualityOrLowerThan(Quality.SD)
+                    )
+                )
                 .build()
-            val newAnalyzer = BarcodeAnalyzer { barcode -> onBarcodeScanned(barcode) }
-            analysis.setAnalyzer(analysisExecutor, newAnalyzer)
-            imageAnalysis = analysis
-            analyzer = newAnalyzer
-            useCases.add(analysis)
+            val video = VideoCapture.withOutput(recorder)
+            video.targetRotation = binding.previewView.display?.rotation ?: Surface.ROTATION_0
+            videoCapture = video
+            useCases.add(video)
+        } else {
+            val builder = ImageCapture.Builder()
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            when (aspectRatio) {
+                "16:9" -> builder.setTargetAspectRatio(AspectRatio.RATIO_16_9)
+                else -> builder.setTargetAspectRatio(AspectRatio.RATIO_4_3)
+            }
+            val capture = builder.build()
+            capture.targetRotation = binding.previewView.display?.rotation ?: Surface.ROTATION_0
+            imageCapture = capture
+            useCases.add(capture)
+            appliedAspect = aspectRatio
+
+            if (mode == Mode.SCAN) {
+                val analysis = ImageAnalysis.Builder()
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build()
+                val newAnalyzer = BarcodeAnalyzer { barcode -> onBarcodeScanned(barcode) }
+                analysis.setAnalyzer(analysisExecutor, newAnalyzer)
+                imageAnalysis = analysis
+                analyzer = newAnalyzer
+                useCases.add(analysis)
+            }
         }
 
         try {
@@ -397,10 +487,13 @@ class MainActivity : AppCompatActivity() {
             camera?.cameraInfo?.zoomState?.removeObservers(this)
             camera = provider.bindToLifecycle(this, selector, *useCases.toTypedArray())
             hasFlash = camera?.cameraInfo?.hasFlashUnit() == true
+            exposureIndex = 0
             updateFlashState()
             updateStatusBadge()
+            updateExposureStrip()
             // 缩放变化时同步顶部状态牌的倍率显示
             camera?.cameraInfo?.zoomState?.observe(this) { updateStatusBadge(it.zoomRatio) }
+            applyProMode()
         } catch (t: Throwable) {
             toast(getString(R.string.camera_start_failed, t.message ?: t.javaClass.simpleName))
         }
@@ -418,6 +511,71 @@ class MainActivity : AppCompatActivity() {
     private fun toggleFlash() {
         flashOn = !flashOn
         updateFlashState()
+    }
+
+    // ---------------------------------------------------------------- 曝光补偿与专业模式
+
+    /** 曝光补偿档位（按 0.5EV 一档，value 是 CameraX 的 compensation index）。 */
+    private fun exposureSteps(): List<ControlStrip.Step> {
+        val state = camera?.cameraInfo?.exposureState
+        if (state == null || !state.isExposureCompensationSupported) {
+            return listOf(ControlStrip.Step(0, "+0.0"))
+        }
+        val range = state.exposureCompensationRange
+        val step = state.exposureCompensationStep.toFloat().let { if (it <= 0f) 1f else it }
+        val perHalf = kotlin.math.round(0.5f / step).toInt().coerceAtLeast(1)
+        val steps = ArrayList<ControlStrip.Step>()
+        var i = range.lower
+        while (i <= range.upper) {
+            steps.add(ControlStrip.Step(i, String.format(Locale.US, "%+.1f", i * step)))
+            i += perHalf
+        }
+        if (steps.isEmpty()) steps.add(ControlStrip.Step(0, "+0.0"))
+        return steps
+    }
+
+    private fun updateExposureStrip() {
+        if (!::binding.isInitialized) return
+        binding.controlStrip.updateItem(stripItemFor(ControlKind.EXPOSURE))
+    }
+
+    /** 曝光补偿归零（再点一次曝光格或曝光图标）。 */
+    private fun resetExposure() {
+        exposureIndex = 0
+        try {
+            camera?.cameraControl?.setExposureCompensationIndex(0)
+        } catch (_: Throwable) {
+        }
+        updateExposureStrip()
+        refreshControlStates()
+    }
+
+    /** 专业模式：Camera2 互操作，AE/AF 关闭后手动设置 ISO、曝光时间（ns）和对焦距离（屈光度）。 */
+    private fun applyProMode() {
+        val cam = camera ?: return
+        try {
+            val control = Camera2CameraControl.from(cam.cameraControl)
+            if (proEnabled && mode != Mode.SCAN && mode != Mode.DOC) {
+                val options = CaptureRequestOptions.Builder()
+                    .setCaptureRequestOption(
+                        CaptureRequest.CONTROL_AE_MODE,
+                        CameraMetadata.CONTROL_AE_MODE_OFF
+                    )
+                    .setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, proIso)
+                    .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, proExposureNs)
+                    .setCaptureRequestOption(
+                        CaptureRequest.CONTROL_AF_MODE,
+                        CameraMetadata.CONTROL_AF_MODE_OFF
+                    )
+                    .setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, proFocusDistance)
+                    .build()
+                control.setCaptureRequestOptions(options)
+            } else {
+                control.clearCaptureRequestOptions()
+            }
+        } catch (_: Throwable) {
+            // 个别机型不支持 Camera2 互操作，忽略即可
+        }
     }
 
     // ---------------------------------------------------------------- 图标状态工具
@@ -528,6 +686,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateGridUi() {
+        binding.gridOverlay.style = gridStyle
         binding.gridOverlay.isVisible = gridEnabled
         refreshControlStates()
         if (::binding.isInitialized) binding.controlStrip.updateItem(stripItemFor(ControlKind.GRID))
@@ -568,6 +727,7 @@ class MainActivity : AppCompatActivity() {
                     ControlKind.FILTER -> toggleFilterBar()
                     ControlKind.WATERMARK -> showWatermarkDialog()
                     ControlKind.TIMER -> showTimerDialog()
+                    ControlKind.EXPOSURE -> resetExposure()
                     else -> Unit
                 }
             }
@@ -654,6 +814,11 @@ class MainActivity : AppCompatActivity() {
                 val idx = TIMER_OPTIONS.indexOf(timerSeconds).let { if (it >= 0) it else 0 }
                 ControlStrip.Item(kind.name, getString(R.string.timer_off), steps[idx].label, steps, idx)
             }
+            ControlKind.EXPOSURE -> {
+                val steps = exposureSteps()
+                val idx = steps.indexOfFirst { it.value == exposureIndex }.let { if (it >= 0) it else 0 }
+                ControlStrip.Item(kind.name, getString(R.string.exposure_compensation), steps[idx].label, steps, idx)
+            }
             else -> ControlStrip.Item(kind.name, getString(kind.labelRes), "", emptyList(), 0)
         }
     }
@@ -689,6 +854,14 @@ class MainActivity : AppCompatActivity() {
                 timerSeconds = TIMER_OPTIONS.getOrNull(newIndex) ?: 0
                 persistSettings()
                 updateTimerUi()
+            }
+            ControlKind.EXPOSURE -> {
+                val index = item.steps.getOrNull(newIndex)?.value ?: return
+                exposureIndex = index
+                try {
+                    camera?.cameraControl?.setExposureCompensationIndex(index)
+                } catch (_: Throwable) {
+                }
             }
             else -> Unit
         }
@@ -737,10 +910,27 @@ class MainActivity : AppCompatActivity() {
         refreshControlStates()
     }
 
-    /** 把全部滤镜铺成 4 列网格（一次全部可见），当前滤镜高亮红色。 */
+    /** 滤镜面板里显示的滤镜（被用户隐藏的不显示；全部隐藏时仍显示全部，免得没法选）。 */
+    private fun visibleFilters(): List<Filter> {
+        val all = Filter.values().toList()
+        val shown = all.filter { it !in hiddenFilters }
+        return if (shown.isEmpty()) all else shown
+    }
+
+    /** 长按滤镜格：隐藏 / 重新显示该滤镜（设置页里也能统一管理）。 */
+    private fun toggleHideFilter(f: Filter) {
+        if (f == Filter.NONE) return
+        if (hiddenFilters.contains(f)) hiddenFilters.remove(f) else hiddenFilters.add(f)
+        if (currentFilter in hiddenFilters) currentFilter = Filter.NONE
+        persistSettings()
+        rebuildFilterRow()
+        updateWatermarkUi()
+    }
+
+    /** 把全部（未隐藏的）滤镜铺成 4 列网格（一次全部可见），当前滤镜高亮红色。 */
     private fun rebuildFilterRow() {
         binding.filterGrid.removeAllViews()
-        for (f in Filter.values()) {
+        for (f in visibleFilters()) {
             val tv = TextView(this).apply {
                 text = f.shortLabel
                 textSize = 11f
@@ -763,8 +953,13 @@ class MainActivity : AppCompatActivity() {
                 setBackgroundResource(out.resourceId)
                 isClickable = true
                 isFocusable = true
+                isLongClickable = true
             }
             tv.setOnClickListener { selectFilter(f) }
+            tv.setOnLongClickListener {
+                toggleHideFilter(f)
+                true
+            }
             binding.filterGrid.addView(tv)
         }
         refreshFilterRowStates()
@@ -772,9 +967,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshFilterRowStates() {
         val accent = Color.parseColor("#FFE53935")
+        val filters = visibleFilters()
         for (i in 0 until binding.filterGrid.childCount) {
             val tv = binding.filterGrid.getChildAt(i) as? TextView ?: continue
-            val f = Filter.values().getOrNull(i) ?: continue
+            val f = filters.getOrNull(i) ?: continue
             val isSel = f == currentFilter
             tv.setTextColor(if (isSel) accent else Color.WHITE)
             tv.alpha = if (isSel) 1f else 0.85f
@@ -867,6 +1063,8 @@ class MainActivity : AppCompatActivity() {
             ControlKind.FILTER -> toggleFilterBar()
             ControlKind.WATERMARK -> showWatermarkDialog()
             ControlKind.TIMER -> showTimerDialog()
+            ControlKind.EXPOSURE -> resetExposure()
+            ControlKind.EDIT -> { closeMorePanel(); openPhotoEditor() }
             ControlKind.GALLERY_SCAN -> { closeMorePanel(); pickImageForScan() }
             ControlKind.HISTORY -> { closeMorePanel(); showScanHistoryDialog() }
             ControlKind.SHARE -> shareLastPhoto()
@@ -884,6 +1082,7 @@ class MainActivity : AppCompatActivity() {
                 ControlKind.FLASH -> flashOn && hasFlash
                 ControlKind.GRID -> gridEnabled
                 ControlKind.FILTER -> currentFilter != Filter.NONE || filterBarOpen
+                ControlKind.EXPOSURE -> exposureIndex != 0
                 ControlKind.WATERMARK -> watermarkEnabled
                 ControlKind.TIMER -> timerSeconds > 0
                 else -> false
@@ -891,7 +1090,8 @@ class MainActivity : AppCompatActivity() {
             val enabled = when (kind) {
                 ControlKind.FLASH -> hasFlash && mode != Mode.SCAN
                 ControlKind.FILTER, ControlKind.WATERMARK, ControlKind.TIMER -> photoMode
-                ControlKind.SHARE -> lastPhotoUri() != null
+                ControlKind.EXPOSURE -> mode != Mode.SCAN && mode != Mode.DOC && camera != null
+                ControlKind.SHARE, ControlKind.EDIT -> lastPhotoUri() != null
                 else -> true
             }
             for (v in views) {
@@ -985,6 +1185,7 @@ class MainActivity : AppCompatActivity() {
             val useCases = mutableListOf<UseCase>(preview)
             imageCapture?.let { useCases.add(it) }
             imageAnalysis?.let { useCases.add(it) }
+            videoCapture?.let { useCases.add(it) }
             var selector = CameraSelector.Builder().requireLensFacing(lensFacing).build()
             if (!provider.hasCamera(selector)) {
                 selector = CameraSelector.Builder().requireLensFacing(
@@ -1016,6 +1217,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         cancelCountdown()
+        stopRecordingIfActive()
         mode = newMode
         if (mode != Mode.PHOTO) closeFilterBar()
         updateModeUi()
@@ -1024,12 +1226,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateModeUi() {
         binding.scanOverlay.isVisible = mode == Mode.SCAN
+        binding.recordIndicator.isVisible = mode == Mode.VIDEO && recording != null
         applyPreviewFilter()
-        // 扫码模式隐藏快门；文档模式快门改为红色（点击启动文档扫描）
+        // 扫码模式隐藏快门；文档/视频模式快门改为红色（文档=启动扫描，视频=录制中）
         binding.shutterRing.isVisible = mode != Mode.SCAN
         binding.btnCapture.isVisible = mode != Mode.SCAN
         binding.btnCapture.isEnabled = mode != Mode.SCAN && !photoProcessing
-        binding.btnCapture.background = if (mode == Mode.DOC) {
+        binding.btnCapture.background = if (mode == Mode.DOC || mode == Mode.VIDEO) {
             ContextCompat.getDrawable(this, R.drawable.bg_shutter_doc)
         } else {
             ContextCompat.getDrawable(this, R.drawable.bg_shutter_core)
@@ -1037,6 +1240,7 @@ class MainActivity : AppCompatActivity() {
         // 扫码模式下闪光灯隐藏、滤镜/水印/定时禁用
         updateFlashState()
         binding.modePhoto.isSelected = mode == Mode.PHOTO
+        binding.modeVideo.isSelected = mode == Mode.VIDEO
         binding.modeScan.isSelected = mode == Mode.SCAN
         binding.modeDoc.isSelected = mode == Mode.DOC
         updateTimerUi()
@@ -1090,6 +1294,7 @@ class MainActivity : AppCompatActivity() {
             Mode.PHOTO -> {
                 if (timerSeconds > 0) startCountdown() else capturePhoto()
             }
+            Mode.VIDEO -> toggleRecording()
             Mode.SCAN -> Unit
             Mode.DOC -> launchDocumentScanner()
         }
@@ -1150,6 +1355,175 @@ class MainActivity : AppCompatActivity() {
         binding.btnCapture.isEnabled = !photoProcessing
     }
 
+    // ---------------------------------------------------------------- 视频录制
+
+    private fun hasAudioPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+
+    private fun toggleRecording() {
+        val existing = recording
+        if (existing != null) {
+            try {
+                existing.stop()
+            } catch (_: Throwable) {
+            }
+            return
+        }
+        if (videoCapture == null) {
+            toast(R.string.video_not_ready)
+            return
+        }
+        if (!hasAudioPermission()) {
+            recordStartPending = true
+            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        startRecording(recordWithAudio = true)
+    }
+
+    private fun startRecording(recordWithAudio: Boolean) {
+        val video = videoCapture ?: return
+        if (recording != null) return
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val values = ContentValues().apply {
+            put(MediaStore.Video.Media.DISPLAY_NAME, "VID_$stamp.mp4")
+            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/OmniCam")
+        }
+        val options = MediaStoreOutputOptions.Builder(
+            contentResolver,
+            MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        ).setContentValues(values).build()
+        try {
+            var pending = video.output.prepareRecording(this, options)
+            if (recordWithAudio) pending = pending.withAudioEnabled()
+            recording = pending.start(ContextCompat.getMainExecutor(this)) { event ->
+                when (event) {
+                    is VideoRecordEvent.Start -> {
+                        recordStartedAt = System.currentTimeMillis()
+                        updateModeUi()
+                        if (::binding.isInitialized) binding.recordIndicator.isVisible = true
+                        startRecordTimer()
+                    }
+                    is VideoRecordEvent.Finalize -> {
+                        val hadError = event.hasError()
+                        recording = null
+                        stopRecordTimer()
+                        updateModeUi()
+                        if (hadError) {
+                            toast(getString(R.string.video_record_failed, event.error.toString()))
+                        } else {
+                            toast(R.string.video_saved)
+                        }
+                    }
+                }
+            }
+        } catch (t: Throwable) {
+            recording = null
+            toast(getString(R.string.video_record_failed, t.message ?: t.javaClass.simpleName))
+        }
+    }
+
+    private fun startRecordTimer() {
+        recordTimerJob?.cancel()
+        recordTimerJob = lifecycleScope.launch {
+            while (true) {
+                val elapsed = ((System.currentTimeMillis() - recordStartedAt) / 1000).coerceAtLeast(0)
+                val text = String.format(Locale.US, "● %02d:%02d", elapsed / 60, elapsed % 60)
+                if (::binding.isInitialized) binding.recordIndicator.text = text
+                delay(500L)
+            }
+        }
+    }
+
+    private fun stopRecordTimer() {
+        recordTimerJob?.cancel()
+        recordTimerJob = null
+        if (::binding.isInitialized) binding.recordIndicator.isVisible = false
+    }
+
+    private fun stopRecordingIfActive() {
+        recordStartPending = false
+        try {
+            recording?.stop()
+        } catch (_: Throwable) {
+        }
+        recording = null
+        stopRecordTimer()
+    }
+
+    // ---------------------------------------------------------------- 连拍
+
+    /** 长按快门：连续拍 5 张（同样应用当前滤镜/水印）。 */
+    private fun captureBurst() {
+        val capture = imageCapture ?: return
+        if (photoProcessing) return
+        photoProcessing = true
+        binding.btnCapture.isEnabled = false
+        val filter = currentFilter
+        val strength = filterStrength
+        val wmEnabled = watermarkEnabled
+        val wmText = watermarkText
+        val wmPos = watermarkPosition
+        val wmSize = watermarkSize
+        val wmAlpha = watermarkAlpha
+        toast(R.string.burst_running)
+        lifecycleScope.launch {
+            var saved = 0
+            try {
+                repeat(BURST_COUNT) {
+                    val file = File(cacheDir, "burst_${System.currentTimeMillis()}_$it.jpg")
+                    if (takeBurstShot(capture, file)) {
+                        val uri = withContext(Dispatchers.IO) {
+                            processAndSave(
+                                file, filter, wmEnabled, wmText, strength / 100f,
+                                wmPos, wmSize, wmAlpha
+                            )
+                        }
+                        file.delete()
+                        if (uri != null) {
+                            saved++
+                            saveLastPhotoUri(uri)
+                            updateThumbnail(uri)
+                            updateShareState()
+                        }
+                    } else {
+                        file.delete()
+                    }
+                }
+            } catch (t: Throwable) {
+                toast(getString(R.string.capture_failed, t.message ?: t.javaClass.simpleName))
+            } finally {
+                photoProcessing = false
+                binding.btnCapture.isEnabled = mode != Mode.SCAN
+                if (saved > 0) showSavedSnackbar() else toast(R.string.save_failed)
+            }
+        }
+    }
+
+    private suspend fun takeBurstShot(capture: ImageCapture, file: File): Boolean =
+        suspendCancellableCoroutine { cont ->
+            val options = ImageCapture.OutputFileOptions.Builder(file).build()
+            try {
+                capture.takePicture(
+                    options,
+                    ContextCompat.getMainExecutor(this),
+                    object : ImageCapture.OnImageSavedCallback {
+                        override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                            if (cont.isActive) cont.resume(true)
+                        }
+
+                        override fun onError(exception: ImageCaptureException) {
+                            if (cont.isActive) cont.resume(false)
+                        }
+                    }
+                )
+            } catch (t: Throwable) {
+                if (cont.isActive) cont.resume(false)
+            }
+        }
+
     // ---------------------------------------------------------------- 拍照
 
     private fun capturePhoto() {
@@ -1166,6 +1540,9 @@ class MainActivity : AppCompatActivity() {
         val strength = filterStrength
         val wmEnabled = watermarkEnabled
         val wmText = watermarkText
+        val wmPos = watermarkPosition
+        val wmSize = watermarkSize
+        val wmAlpha = watermarkAlpha
         val file = File(cacheDir, "capture_${System.currentTimeMillis()}.jpg")
         val options = ImageCapture.OutputFileOptions.Builder(file).build()
         try {
@@ -1178,7 +1555,10 @@ class MainActivity : AppCompatActivity() {
                         lifecycleScope.launch {
                             try {
                                 val uri = withContext(Dispatchers.IO) {
-                                    processAndSave(file, filter, wmEnabled, wmText, strength / 100f)
+                                    processAndSave(
+                                        file, filter, wmEnabled, wmText, strength / 100f,
+                                        wmPos, wmSize, wmAlpha
+                                    )
                                 }
                                 if (uri != null) {
                                     saveLastPhotoUri(uri)
@@ -1229,11 +1609,19 @@ class MainActivity : AppCompatActivity() {
         filter: Filter,
         wmEnabled: Boolean,
         wmText: String,
-        strength: Float
+        strength: Float,
+        wmPosition: Int,
+        wmSizePercent: Int,
+        wmAlphaPercent: Int
     ): Uri? {
         val decoded = ImageProcessor.decodeWithRotation(file.absolutePath) ?: return null
         var result = ImageProcessor.applyFilter(this, decoded, filter, strength)
         if (result !== decoded) decoded.recycle()
+        if (aspectRatio == "1:1") {
+            val squared = ImageProcessor.cropCenterSquare(result)
+            if (squared !== result) result.recycle()
+            result = squared
+        }
         if (wmEnabled) {
             val lines = mutableListOf<String>()
             lines.add(SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date()))
@@ -1244,7 +1632,13 @@ class MainActivity : AppCompatActivity() {
                     .filter { it.isNotEmpty() }
                     .forEach { lines.add(it) }
             }
-            val watermarked = ImageProcessor.drawWatermark(result, lines)
+            val watermarked = ImageProcessor.drawWatermark(
+                result,
+                lines,
+                wmPosition,
+                wmSizePercent / 100f,
+                wmAlphaPercent / 100f
+            )
             if (watermarked !== result) result.recycle()
             result = watermarked
         }
@@ -1315,6 +1709,7 @@ class MainActivity : AppCompatActivity() {
         // 当前模式
         val modeText = when (mode) {
             Mode.PHOTO -> getString(R.string.mode_photo)
+            Mode.VIDEO -> getString(R.string.mode_video)
             Mode.SCAN -> getString(R.string.mode_scan)
             Mode.DOC -> getString(R.string.mode_doc)
         }
@@ -1721,7 +2116,11 @@ class MainActivity : AppCompatActivity() {
         filterStrength = prefs.getInt(KEY_FILTER_STRENGTH, 100).coerceIn(0, 100)
         watermarkEnabled = prefs.getBoolean(KEY_WATERMARK_ENABLED, false)
         watermarkText = prefs.getString(KEY_WATERMARK_TEXT, "") ?: ""
+        watermarkPosition = prefs.getInt(AppPrefs.WATERMARK_POSITION, 0).coerceIn(0, 3)
+        watermarkSize = prefs.getInt(AppPrefs.WATERMARK_SIZE, 100).coerceIn(50, 200)
+        watermarkAlpha = prefs.getInt(AppPrefs.WATERMARK_ALPHA, 100).coerceIn(20, 100)
         gridEnabled = prefs.getBoolean(KEY_GRID, false)
+        gridStyle = prefs.getInt(AppPrefs.GRID_STYLE, GridLevelOverlay.STYLE_THIRDS).coerceIn(0, 2)
         val savedTimer = prefs.getInt(KEY_TIMER, 0)
         timerSeconds = if (TIMER_OPTIONS.contains(savedTimer)) savedTimer else 0
         controlLayout = ControlLayout.deserialize(prefs.getString(KEY_CONTROL_LAYOUT, null))
@@ -1729,6 +2128,15 @@ class MainActivity : AppCompatActivity() {
         lastNonNoneFilter = savedLastFilter?.let { n ->
             try { Filter.valueOf(n) } catch (t: Throwable) { null }
         }?.takeIf { it != Filter.NONE } ?: Filter.VINTAGE
+        aspectRatio = prefs.getString(AppPrefs.ASPECT_RATIO, "4:3") ?: "4:3"
+        hiddenFilters = (prefs.getString(AppPrefs.HIDDEN_FILTERS, "") ?: "")
+            .split(',')
+            .mapNotNull { n -> try { Filter.valueOf(n.trim()) } catch (t: Throwable) { null } }
+            .toMutableSet()
+        proEnabled = prefs.getBoolean(AppPrefs.PRO_ENABLED, false)
+        proIso = prefs.getInt(AppPrefs.PRO_ISO, 400)
+        proExposureNs = prefs.getLong(AppPrefs.PRO_EXPOSURE, 10_000_000L)
+        proFocusDistance = prefs.getFloat(AppPrefs.PRO_FOCUS, 0f)
     }
 
     private fun persistSettings() {
@@ -1737,9 +2145,15 @@ class MainActivity : AppCompatActivity() {
             .putInt(KEY_FILTER_STRENGTH, filterStrength)
             .putBoolean(KEY_WATERMARK_ENABLED, watermarkEnabled)
             .putString(KEY_WATERMARK_TEXT, watermarkText)
+            .putInt(AppPrefs.WATERMARK_POSITION, watermarkPosition)
+            .putInt(AppPrefs.WATERMARK_SIZE, watermarkSize)
+            .putInt(AppPrefs.WATERMARK_ALPHA, watermarkAlpha)
             .putBoolean(KEY_GRID, gridEnabled)
+            .putInt(AppPrefs.GRID_STYLE, gridStyle)
             .putInt(KEY_TIMER, timerSeconds)
             .putString(KEY_LAST_FILTER, lastNonNoneFilter.name)
+            .putString(AppPrefs.ASPECT_RATIO, aspectRatio)
+            .putString(AppPrefs.HIDDEN_FILTERS, hiddenFilters.joinToString(",") { it.name })
             .apply()
     }
 
@@ -1796,5 +2210,6 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_CONTROL_LAYOUT = AppPrefs.CONTROL_LAYOUT
         private const val KEY_LAST_FILTER = AppPrefs.LAST_FILTER
         private val TIMER_OPTIONS = intArrayOf(0, 3, 5, 10)
+        private const val BURST_COUNT = 5
     }
 }

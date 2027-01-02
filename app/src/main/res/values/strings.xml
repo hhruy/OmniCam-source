@@ -3,6 +3,7 @@
     <string name="app_name">全能相机</string>
 
     <string name="mode_photo">拍照</string>
+    <string name="mode_video">视频</string>
     <string name="mode_scan">扫码</string>
     <string name="mode_doc">文档</string>
 
@@ -127,4 +128,46 @@
     <string name="document_saved_with_pdf">已保存 %1$d 页到相册，PDF 已存入下载</string>
     <string name="document_pdf_saved">PDF 已存入下载</string>
     <string name="document_save_failed">文档保存失败</string>
+
+    <string name="exposure_compensation">曝光补偿</string>
+
+    <string name="video_not_ready">相机未就绪</string>
+    <string name="video_saved">视频已保存到相册</string>
+    <string name="video_record_failed">录制失败：%1$s</string>
+    <string name="burst_running">连拍中…</string>
+
+    <string name="edit_photo">编辑照片</string>
+    <string name="edit_rotate_left">左转</string>
+    <string name="edit_rotate_right">右转</string>
+    <string name="edit_flip">翻转</string>
+    <string name="edit_save">保存</string>
+
+    <string name="settings_aspect">画幅比例</string>
+    <string name="aspect_43">4:3</string>
+    <string name="aspect_169">16:9</string>
+    <string name="aspect_11">1:1</string>
+    <string name="settings_grid_style">网格样式</string>
+    <string name="grid_style_thirds">九宫格</string>
+    <string name="grid_style_golden">黄金分割</string>
+    <string name="grid_style_diagonal">九宫格+对角线</string>
+    <string name="settings_filter_hidden">滤镜显示管理</string>
+    <string name="settings_filter_hidden_hint">勾选要在滤镜面板里显示的滤镜，取消勾选的会被隐藏</string>
+
+    <string name="watermark_position">水印位置</string>
+    <string name="wm_pos_bottom_left">左下角</string>
+    <string name="wm_pos_bottom_right">右下角</string>
+    <string name="wm_pos_top_left">左上角</string>
+    <string name="wm_pos_top_right">右上角</string>
+    <string name="watermark_size">水印大小：%1$d%%</string>
+    <string name="watermark_alpha">水印不透明度：%1$d%%</string>
+
+    <string name="settings_pro">专业模式</string>
+    <string name="settings_pro_iso">ISO</string>
+    <string name="settings_pro_shutter">快门时间</string>
+    <string name="settings_pro_focus">对焦距离</string>
+    <string name="pro_auto">自动</string>
+    <string name="pro_manual">手动</string>
+    <string name="pro_value_ms">%1$.1f 毫秒</string>
+    <string name="pro_value_diopter">%1$.1f D</string>
+    <string name="pro_unsupported">当前设备不支持手动 ISO / 快门</string>
 </resources>

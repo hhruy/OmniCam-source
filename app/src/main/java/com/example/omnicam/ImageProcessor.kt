@@ -27,7 +27,10 @@ enum class Filter(val label: String, val shortLabel: String, val lutAsset: Strin
     WARM("暖色", "暖色", null),
     HIGH_CONTRAST("高对比", "高对比", null),
     APPLE_LOG2("Apple Log 2", "Apple Log2", "luts/apple_log2.cube"),
-    MI_FANHUA("小米·繁华如梦", "小米繁华", "luts/mi_fanhua.cube")
+    MI_FANHUA("小米·繁华如梦", "小米繁华", "luts/mi_fanhua.cube"),
+    FILM("胶片", "胶片", null),
+    TEAL_ORANGE("青橙", "青橙", null),
+    NEGATIVE("负片", "负片", null)
 }
 
 object ImageProcessor {
@@ -171,6 +174,30 @@ object ImageProcessor {
                     )
                 )
             }
+            Filter.FILM -> matrix.set(
+                floatArrayOf(
+                    0.38f, 0.62f, 0.10f, 0f, 12f,
+                    0.32f, 0.62f, 0.10f, 0f, 8f,
+                    0.26f, 0.50f, 0.18f, 0f, 6f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            Filter.TEAL_ORANGE -> matrix.set(
+                floatArrayOf(
+                    1.15f, -0.05f, -0.10f, 0f, 4f,
+                    0.04f, 1.00f, 0.02f, 0f, 0f,
+                    -0.15f, 0.05f, 1.20f, 0f, 8f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            Filter.NEGATIVE -> matrix.set(
+                floatArrayOf(
+                    -1f, 0f, 0f, 0f, 255f,
+                    0f, -1f, 0f, 0f, 255f,
+                    0f, 0f, -1f, 0f, 255f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
         }
         return matrix
     }
@@ -325,28 +352,58 @@ object ImageProcessor {
         return result
     }
 
-    /** 在图片左下角绘制水印文字（可多行，例如时间 + 自定义文字）。 */
-    fun drawWatermark(source: Bitmap, lines: List<String>): Bitmap {
+    /**
+     * 绘制水印文字（可多行，例如时间 + 自定义文字）。
+     * [position]：0 左下、1 右下、2 左上、3 右上；[sizeScale] 字号倍数（0.5~2）；[alpha] 不透明度 0~1。
+     */
+    fun drawWatermark(
+        source: Bitmap,
+        lines: List<String>,
+        position: Int = 0,
+        sizeScale: Float = 1f,
+        alpha: Float = 1f
+    ): Bitmap {
         if (lines.isEmpty()) return source
         val result = source.copy(Bitmap.Config.ARGB_8888, true) ?: return source
         val canvas = Canvas(result)
 
-        val textSize = maxOf(result.width / 30f, 24f)
+        val textSize = maxOf(result.width / 30f, 24f) * sizeScale.coerceIn(0.3f, 3f)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             this.textSize = textSize
+            this.alpha = (alpha.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
             isFakeBoldText = true
             setShadowLayer(textSize / 8f, 0f, textSize / 16f, Color.BLACK)
         }
 
         val pad = result.width / 30f
         val lineHeight = textSize * 1.3f
-        var baseline = result.height - pad - (lines.size - 1) * lineHeight
+        val rightAligned = position == 1 || position == 3
+        val topAligned = position == 2 || position == 3
+        var baseline = if (topAligned) {
+            pad + textSize
+        } else {
+            result.height - pad - (lines.size - 1) * lineHeight
+        }
         for (line in lines) {
-            canvas.drawText(line, pad, baseline, paint)
+            val x = if (rightAligned) {
+                (result.width - pad - paint.measureText(line)).coerceAtLeast(pad)
+            } else {
+                pad
+            }
+            canvas.drawText(line, x, baseline, paint)
             baseline += lineHeight
         }
         return result
+    }
+
+    /** 把图片居中裁成 1:1 正方形（画幅比例切到 1:1 时使用）。 */
+    fun cropCenterSquare(source: Bitmap): Bitmap {
+        val side = minOf(source.width, source.height)
+        if (side == source.width && side == source.height) return source
+        val x = (source.width - side) / 2
+        val y = (source.height - side) / 2
+        return Bitmap.createBitmap(source, x, y, side, side)
     }
 
     /** 保存位图到相册（Pictures/OmniCam），Android 10+ 无需存储权限。 */

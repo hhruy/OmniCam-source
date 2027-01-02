@@ -17,22 +17,24 @@ enum class ControlKind(
     FLIP(R.drawable.ic_flip, R.string.switch_camera, true),
     GRID(R.drawable.ic_grid, R.string.grid_off, false),
     FILTER(R.drawable.ic_filter, R.string.choose_filter, false),
+    EXPOSURE(R.drawable.ic_exposure, R.string.exposure_compensation, false),
     WATERMARK(R.drawable.ic_watermark, R.string.watermark_title, false),
     TIMER(R.drawable.ic_timer, R.string.timer_off, false),
     GALLERY_SCAN(R.drawable.ic_gallery, R.string.gallery_scan, true),
     HISTORY(R.drawable.ic_history, R.string.scan_history, true),
     SHARE(R.drawable.ic_share, R.string.share, true),
+    EDIT(R.drawable.ic_edit, R.string.edit_photo, true),
     SETTINGS(R.drawable.ic_settings, R.string.settings_title, true);
 
     companion object {
         /** 默认放在常用栏（底部横向滚动）的项目。滤镜放最前面，一打开就能看到。 */
         val DEFAULT_PRIMARY: List<ControlKind> = listOf(
-            FILTER, FLASH, FLIP, GRID, WATERMARK
+            FILTER, FLASH, FLIP, GRID, WATERMARK, EXPOSURE
         )
 
         /** 默认收进“更多”面板的项目。 */
         val DEFAULT_MORE: List<ControlKind> = listOf(
-            TIMER, GALLERY_SCAN, HISTORY, SHARE, SETTINGS
+            TIMER, GALLERY_SCAN, HISTORY, SHARE, EDIT, SETTINGS
         )
 
         fun fromName(name: String?): ControlKind? = entries.firstOrNull { it.name == name }

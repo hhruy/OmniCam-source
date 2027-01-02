@@ -71,6 +71,22 @@
         android:visibility="gone" />
 
     <TextView
+        android:id="@+id/recordIndicator"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="40dp"
+        android:background="@drawable/bg_bm_pill"
+        android:paddingLeft="10dp"
+        android:paddingTop="4dp"
+        android:paddingRight="10dp"
+        android:paddingBottom="4dp"
+        android:textColor="#FFFF5252"
+        android:textSize="12sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <TextView
         android:id="@+id/btnStatusInfo"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
@@ -191,6 +207,21 @@
                 android:paddingRight="8dp"
                 android:paddingBottom="4dp"
                 android:text="@string/mode_photo"
+                android:textColor="@color/mode_text"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/modeVideo"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="0dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:paddingLeft="8dp"
+                android:paddingTop="4dp"
+                android:paddingRight="8dp"
+                android:paddingBottom="4dp"
+                android:text="@string/mode_video"
                 android:textColor="@color/mode_text"
                 android:textSize="11sp"
                 android:textStyle="bold" />

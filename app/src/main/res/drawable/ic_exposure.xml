@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Material Icons "exposure" -->
+    <path
+        android:fillColor="@android:color/white"
+        android:pathData="M15,17h6v-1.5h-6V17zM15,8.5h6V7h-6v1.5zM15,12.25h6v-1.5h-6v1.5zM3,5v14h18V5H3zM10,7.5v3H7.5v1.5H10v3h1.5v-3H14V9h-2.5V7.5H10zM5,19V5h14v14H5z" />
+</vector>
