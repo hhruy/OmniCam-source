@@ -15,16 +15,19 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 
-/** 拍照后可叠加的滤镜。lutAsset 不为空时使用 assets 中的 3D LUT 文件。 */
-enum class Filter(val label: String, val lutAsset: String?) {
-    NONE("原图", null),
-    BLACK_WHITE("黑白", null),
-    VINTAGE("复古", null),
-    COOL("冷色", null),
-    WARM("暖色", null),
-    HIGH_CONTRAST("高对比", null),
-    APPLE_LOG2("Apple Log 2", "luts/apple_log2.cube"),
-    MI_FANHUA("小米·繁华如梦", "luts/mi_fanhua.cube")
+/**
+ * 拍照后可叠加的滤镜。lutAsset 不为空时使用 assets 中的 3D LUT 文件。
+ * [label] 用于选择对话框等宽地方；[shortLabel] 用于滤镜网格 / 参数条这类窄格子，避免长名字被截断。
+ */
+enum class Filter(val label: String, val shortLabel: String, val lutAsset: String?) {
+    NONE("原图", "原图", null),
+    BLACK_WHITE("黑白", "黑白", null),
+    VINTAGE("复古", "复古", null),
+    COOL("冷色", "冷色", null),
+    WARM("暖色", "暖色", null),
+    HIGH_CONTRAST("高对比", "高对比", null),
+    APPLE_LOG2("Apple Log 2", "Apple Log2", "luts/apple_log2.cube"),
+    MI_FANHUA("小米·繁华如梦", "小米繁华", "luts/mi_fanhua.cube")
 }
 
 object ImageProcessor {

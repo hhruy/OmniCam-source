@@ -633,9 +633,9 @@ class MainActivity : AppCompatActivity() {
                 val value = if (currentFilter == Filter.NONE) {
                     getString(R.string.value_original)
                 } else if (filterStrength < 100) {
-                    getString(R.string.value_filter_strength, currentFilter.label, filterStrength)
+                    getString(R.string.value_filter_strength, currentFilter.shortLabel, filterStrength)
                 } else {
-                    currentFilter.label
+                    currentFilter.shortLabel
                 }
                 ControlStrip.Item(kind.name, getString(R.string.choose_filter), value, steps, idx)
             }
@@ -742,7 +742,7 @@ class MainActivity : AppCompatActivity() {
         binding.filterGrid.removeAllViews()
         for (f in Filter.values()) {
             val tv = TextView(this).apply {
-                text = f.label
+                text = f.shortLabel
                 textSize = 11f
                 setTypeface(typeface, Typeface.BOLD)
                 gravity = Gravity.CENTER
