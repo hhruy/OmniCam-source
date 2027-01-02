@@ -329,6 +329,37 @@
                 android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
+    <!-- 快捷设置面板：点水印/定时等项目时从底部滑出，位于底栏上方 -->
+    <LinearLayout
+        android:id="@+id/quickPanel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="#E6141414"
+        android:clickable="true"
+        android:focusable="true"
+        android:orientation="vertical"
+        android:paddingLeft="16dp"
+        android:paddingTop="12dp"
+        android:paddingRight="16dp"
+        android:paddingBottom="14dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/quickPanelTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingBottom="8dp"
+            android:textColor="#B3FFFFFF"
+            android:textSize="12sp" />
+
+        <LinearLayout
+            android:id="@+id/quickPanelContent"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+    </LinearLayout>
+
     <!-- 更多面板：从底部滑出，位于底栏上方（布局在底栏之后，所以盖在上面） -->
     <LinearLayout
         android:id="@+id/morePanel"

@@ -230,6 +230,8 @@ class MainActivity : AppCompatActivity() {
     private fun setupUi() {
         closeMorePanelImmediate()
         filterBarOpen = false
+        quickPanelKind = null
+        quickWatermarkEdit = null
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         // 实时滤镜预览通过给预览图层设置 ColorMatrix 颜色滤镜实现，TextureView（COMPATIBLE）才支持
@@ -263,6 +265,7 @@ class MainActivity : AppCompatActivity() {
         // 底栏高度确定后，把更多面板锚在它上方；取景画面避开底栏（滤镜面板展开时自动缩小）
         binding.bottomBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (morePanelOpen) layoutMorePanelAboveBottomBar()
+            if (quickPanelKind != null) layoutQuickPanelAboveControls()
             fitPreviewAboveControls()
         }
         binding.stripBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
@@ -706,7 +709,13 @@ class MainActivity : AppCompatActivity() {
     // ---- 构建
 
     private fun setupControlStrip() {
-        binding.controlStrip.onSelected = { item -> stripSelectedId = item.id }
+        binding.controlStrip.onSelected = { item ->
+            stripSelectedId = item.id
+            // 参数条切换到别的功能时，自动收起滤镜面板和快捷面板
+            if (item.id != ControlKind.FILTER.name && filterBarOpen) closeFilterBar()
+            val quick = quickPanelKind
+            if (quick != null && item.id != quick.name) closeQuickPanel()
+        }
         // 选中项上纵向滑动：非滤镜换档位（滤镜则调强度）
         binding.controlStrip.onStep = { item, newIndex -> applyStripStep(item, newIndex) }
         // 只有滤镜有“强度”维度，纵向滑调强度
@@ -725,8 +734,8 @@ class MainActivity : AppCompatActivity() {
                     ControlKind.GRID -> toggleGrid()
                     // 点滤镜格：展开/收起一排滤镜按钮
                     ControlKind.FILTER -> toggleFilterBar()
-                    ControlKind.WATERMARK -> showWatermarkDialog()
-                    ControlKind.TIMER -> showTimerDialog()
+                    ControlKind.WATERMARK -> toggleQuickPanel(ControlKind.WATERMARK)
+                    ControlKind.TIMER -> toggleQuickPanel(ControlKind.TIMER)
                     ControlKind.EXPOSURE -> resetExposure()
                     else -> Unit
                 }
@@ -910,6 +919,200 @@ class MainActivity : AppCompatActivity() {
         refreshControlStates()
     }
 
+    // ---- 快捷设置面板（水印 / 定时）：从底部往上展开，带动画
+
+    private var quickPanelKind: ControlKind? = null
+    private var quickWatermarkEdit: EditText? = null
+
+    private fun layoutQuickPanelAboveControls() {
+        val lp = binding.quickPanel.layoutParams as? android.widget.FrameLayout.LayoutParams ?: return
+        val landscape = resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        if (landscape) {
+            lp.width = android.view.ViewGroup.LayoutParams.MATCH_PARENT
+            lp.leftMargin = binding.bottomBar.width
+            lp.rightMargin = binding.rightBar?.width ?: 0
+            lp.bottomMargin = binding.stripBar.height
+        } else {
+            lp.width = android.view.ViewGroup.LayoutParams.MATCH_PARENT
+            lp.leftMargin = 0
+            lp.rightMargin = 0
+            lp.bottomMargin = binding.bottomBar.height
+        }
+        binding.quickPanel.layoutParams = lp
+    }
+
+    private fun toggleQuickPanel(kind: ControlKind) {
+        if (quickPanelKind == kind) closeQuickPanel() else openQuickPanel(kind)
+    }
+
+    private fun openQuickPanel(kind: ControlKind) {
+        if (filterBarOpen) closeFilterBar()
+        if (morePanelOpen) closeMorePanel()
+        quickPanelKind = kind
+        binding.quickPanelTitle.text = getString(kind.labelRes)
+        rebuildQuickPanel()
+        layoutQuickPanelAboveControls()
+        binding.quickPanel.alpha = 0f
+        binding.quickPanel.translationY = 24.dp.toFloat()
+        binding.quickPanel.isVisible = true
+        binding.quickPanel.animate().alpha(1f).translationY(0f).setDuration(180L).start()
+    }
+
+    private fun closeQuickPanel() {
+        if (quickPanelKind == null) return
+        // 收起前保存正在编辑的水印文字
+        quickWatermarkEdit?.let { edit ->
+            val text = edit.text.toString().trim()
+            if (text != watermarkText) {
+                watermarkText = text
+                persistSettings()
+            }
+        }
+        quickWatermarkEdit = null
+        quickPanelKind = null
+        binding.quickPanel.animate().alpha(0f).translationY(24.dp.toFloat()).setDuration(150L)
+            .withEndAction { if (quickPanelKind == null) binding.quickPanel.isVisible = false }
+            .start()
+    }
+
+    private fun rebuildQuickPanel() {
+        val kind = quickPanelKind ?: return
+        quickWatermarkEdit = null
+        binding.quickPanelContent.removeAllViews()
+        when (kind) {
+            ControlKind.TIMER -> buildTimerPanel()
+            ControlKind.WATERMARK -> buildWatermarkPanel()
+            else -> Unit
+        }
+    }
+
+    private fun optionChip(text: String, selected: Boolean, onClick: () -> Unit): TextView = TextView(this).apply {
+        this.text = text
+        textSize = 13f
+        setTypeface(typeface, Typeface.BOLD)
+        gravity = Gravity.CENTER
+        setTextColor(if (selected) Color.parseColor("#FFE53935") else Color.WHITE)
+        alpha = if (selected) 1f else 0.85f
+        setPadding(14.dp, 8.dp, 14.dp, 8.dp)
+        val out = android.util.TypedValue()
+        theme.resolveAttribute(android.R.attr.selectableItemBackground, out, true)
+        setBackgroundResource(out.resourceId)
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { marginEnd = 6.dp }
+        isClickable = true
+        isFocusable = true
+        setOnClickListener { onClick() }
+    }
+
+    private fun buildTimerPanel() {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        TIMER_OPTIONS.forEach { sec ->
+            val label = if (sec == 0) getString(R.string.timer_disabled) else getString(R.string.timer_seconds_option, sec)
+            row.addView(optionChip(label, selected = timerSeconds == sec) {
+                timerSeconds = sec
+                persistSettings()
+                updateTimerUi()
+                rebuildQuickPanel()
+            })
+        }
+        binding.quickPanelContent.addView(row)
+    }
+
+    private fun buildWatermarkPanel() {
+        val enableSwitch = Switch(this).apply {
+            text = getString(R.string.watermark_switch)
+            isChecked = watermarkEnabled
+            setOnCheckedChangeListener { _, checked ->
+                watermarkEnabled = checked
+                persistSettings()
+                updateWatermarkUi()
+            }
+        }
+        binding.quickPanelContent.addView(enableSwitch)
+
+        val edit = EditText(this).apply {
+            hint = getString(R.string.watermark_hint)
+            setText(watermarkText)
+        }
+        quickWatermarkEdit = edit
+        binding.quickPanelContent.addView(
+            edit,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+
+        val posRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val posLabels = arrayOf(
+            getString(R.string.wm_pos_bottom_left),
+            getString(R.string.wm_pos_bottom_right),
+            getString(R.string.wm_pos_top_left),
+            getString(R.string.wm_pos_top_right)
+        )
+        posLabels.forEachIndexed { i, label ->
+            posRow.addView(optionChip(label, selected = watermarkPosition == i) {
+                watermarkPosition = i
+                persistSettings()
+                rebuildQuickPanel()
+            })
+        }
+        binding.quickPanelContent.addView(posRow)
+
+        val sizeLabel = TextView(this).apply {
+            text = getString(R.string.watermark_size, watermarkSize)
+            textSize = 12f
+            setTextColor(Color.parseColor("#CCFFFFFF"))
+            setPadding(0, 8.dp, 0, 0)
+        }
+        val sizeSeek = SeekBar(this).apply {
+            max = 150
+            progress = (watermarkSize - 50).coerceIn(0, 150)
+        }
+        sizeSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                watermarkSize = progress + 50
+                sizeLabel.text = getString(R.string.watermark_size, watermarkSize)
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                persistSettings()
+            }
+        })
+        binding.quickPanelContent.addView(sizeLabel)
+        binding.quickPanelContent.addView(
+            sizeSeek,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+
+        val alphaLabel = TextView(this).apply {
+            text = getString(R.string.watermark_alpha, watermarkAlpha)
+            textSize = 12f
+            setTextColor(Color.parseColor("#CCFFFFFF"))
+        }
+        val alphaSeek = SeekBar(this).apply {
+            max = 80
+            progress = (watermarkAlpha - 20).coerceIn(0, 80)
+        }
+        alphaSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                watermarkAlpha = progress + 20
+                alphaLabel.text = getString(R.string.watermark_alpha, watermarkAlpha)
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                persistSettings()
+            }
+        })
+        binding.quickPanelContent.addView(alphaLabel)
+        binding.quickPanelContent.addView(
+            alphaSeek,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+    }
+
     /** 滤镜面板里显示的滤镜（被用户隐藏的不显示；全部隐藏时仍显示全部，免得没法选）。 */
     private fun visibleFilters(): List<Filter> {
         val all = Filter.values().toList()
@@ -1055,14 +1258,18 @@ class MainActivity : AppCompatActivity() {
     private var moreButton: android.widget.ImageView? = null
 
     private fun onControlClicked(kind: ControlKind) {
+        // 点了别的功能图标时，先收起滤镜面板和快捷面板
+        if (kind != ControlKind.FILTER && filterBarOpen) closeFilterBar()
+        val quick = quickPanelKind
+        if (quick != null && quick != kind) closeQuickPanel()
         when (kind) {
             ControlKind.FLASH -> toggleFlash()
             ControlKind.FLIP -> switchCamera()
             ControlKind.GRID -> toggleGrid()
             // 滤镜：展开/收起一排滤镜按钮
             ControlKind.FILTER -> toggleFilterBar()
-            ControlKind.WATERMARK -> showWatermarkDialog()
-            ControlKind.TIMER -> showTimerDialog()
+            ControlKind.WATERMARK -> toggleQuickPanel(ControlKind.WATERMARK)
+            ControlKind.TIMER -> toggleQuickPanel(ControlKind.TIMER)
             ControlKind.EXPOSURE -> resetExposure()
             ControlKind.EDIT -> { closeMorePanel(); openPhotoEditor() }
             ControlKind.GALLERY_SCAN -> { closeMorePanel(); pickImageForScan() }
@@ -1219,7 +1426,10 @@ class MainActivity : AppCompatActivity() {
         cancelCountdown()
         stopRecordingIfActive()
         mode = newMode
-        if (mode != Mode.PHOTO) closeFilterBar()
+        if (mode != Mode.PHOTO) {
+            closeFilterBar()
+            closeQuickPanel()
+        }
         updateModeUi()
         if (cameraProvider != null) bindUseCases()
     }
