@@ -24,9 +24,6 @@ import android.view.Surface
 import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.RadioButton
-import android.widget.RadioGroup
-import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
@@ -36,7 +33,6 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.AppCompatRadioButton
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
@@ -252,9 +248,26 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openSettings() {
+        startActivity(Intent(this, SettingsActivity::class.java))
+    }
+
+    /** 设置界面里可能改了滤镜、水印、定时、九宫格或底部布局，回到取景页时按本地设置重新同步界面。 */
+    private fun applySavedSettings() {
+        loadSettings()
+        if (!::binding.isInitialized) return
+        rebuildControls()
+        updateGridUi()
+        updateWatermarkUi()
+        updateTimerUi()
+        if (filterBarOpen) rebuildFilterRow()
+        applyPreviewFilter()
+    }
+
     override fun onResume() {
         super.onResume()
         activityResumed = true
+        applySavedSettings()
         // 用户可能刚从系统设置里打开相机权限，回来后自动启动相机
         if (hasCameraPermission() && cameraProvider == null) {
             binding.permissionLayout.isVisible = false
@@ -734,6 +747,10 @@ class MainActivity : AppCompatActivity() {
                 setTypeface(typeface, Typeface.BOLD)
                 gravity = Gravity.CENTER
                 maxLines = 1
+                // 名字长的滤镜（Apple Log 2 / 小米·繁华如梦）窄屏上自动缩小字号，保证完整显示
+                setAutoSizeTextTypeUniformWithConfiguration(
+                    7, 11, 1, android.util.TypedValue.COMPLEX_UNIT_SP
+                )
                 setPadding(1.dp, 0, 1.dp, 0)
                 layoutParams = android.widget.GridLayout.LayoutParams().apply {
                     width = 0
@@ -853,7 +870,7 @@ class MainActivity : AppCompatActivity() {
             ControlKind.GALLERY_SCAN -> { closeMorePanel(); pickImageForScan() }
             ControlKind.HISTORY -> { closeMorePanel(); showScanHistoryDialog() }
             ControlKind.SHARE -> shareLastPhoto()
-            ControlKind.SETTINGS -> { closeMorePanel(); showSettingsDialog() }
+            ControlKind.SETTINGS -> { closeMorePanel(); openSettings() }
         }
     }
 
@@ -980,210 +997,6 @@ class MainActivity : AppCompatActivity() {
         } catch (t: Throwable) {
             // 预览重挂失败不影响其它功能，忽略
         }
-    }
-
-    // ---- 统一设置：拍摄选项、水印、布局与恢复默认
-
-    /** 统一设置入口：把分散在参数条和弹窗里的可自定义选项集中到一处。 */
-    private fun showSettingsDialog() {
-        val filterValue = stripItemFor(ControlKind.FILTER).valueText
-        val watermarkValue = getString(if (watermarkEnabled) R.string.value_on else R.string.value_off)
-        val timerValue = if (timerSeconds == 0) {
-            getString(R.string.value_off)
-        } else {
-            getString(R.string.value_seconds, timerSeconds)
-        }
-        val gridValue = getString(if (gridEnabled) R.string.value_on else R.string.value_off)
-        val layoutValue = getString(
-            if (controlLayout == ControlLayout.DEFAULT) R.string.settings_default
-            else R.string.settings_custom
-        )
-        val labels = arrayOf(
-            "${getString(R.string.settings_filter)} · $filterValue",
-            "${getString(R.string.settings_watermark)} · $watermarkValue",
-            "${getString(R.string.settings_timer)} · $timerValue",
-            "${getString(R.string.settings_grid)} · $gridValue",
-            "${getString(R.string.edit_layout_title)} · $layoutValue",
-            getString(R.string.settings_reset)
-        )
-        AlertDialog.Builder(this)
-            .setTitle(R.string.settings_title)
-            .setItems(labels) { _, which ->
-                when (which) {
-                    0 -> showFilterDialog()
-                    1 -> showWatermarkDialog()
-                    2 -> showTimerDialog()
-                    3 -> toggleGrid()
-                    4 -> showEditLayoutDialog()
-                    5 -> confirmResetSettings()
-                }
-            }
-            .setNegativeButton(R.string.close, null)
-            .show()
-    }
-
-    private fun confirmResetSettings() {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.settings_reset)
-            .setMessage(R.string.settings_reset_confirm)
-            .setPositiveButton(R.string.settings_reset) { _, _ -> resetSettings() }
-            .setNegativeButton(R.string.cancel, null)
-            .show()
-    }
-
-    /** 只恢复拍摄与布局的自定义设置，不清除最近照片、扫码历史和相机权限。 */
-    private fun resetSettings() {
-        currentFilter = Filter.NONE
-        filterStrength = 100
-        watermarkEnabled = false
-        watermarkText = ""
-        gridEnabled = false
-        timerSeconds = 0
-        lastNonNoneFilter = Filter.VINTAGE
-        controlLayout = ControlLayout.DEFAULT
-        persistSettings()
-        persistLayout()
-        rebuildControls()
-        updateGridUi()
-        updateWatermarkUi()
-        updateTimerUi()
-        if (filterBarOpen) rebuildFilterRow()
-        refreshFilterRowStates()
-        toast(R.string.settings_reset_done)
-    }
-
-    // ---- 编辑布局：两个分组，每项可上移/下移/换组
-
-    private fun showEditLayoutDialog() {
-        var primary = controlLayout.primary.toMutableList()
-        var more = controlLayout.more.toMutableList()
-
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(12.dp, 8.dp, 12.dp, 0.dp)
-        }
-        val listRoot = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        val scroll = ScrollView(this).apply {
-            addView(listRoot)
-        }
-        container.addView(
-            scroll,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                (360 * resources.displayMetrics.density).toInt()
-            )
-        )
-
-        fun rebuild() {
-            listRoot.removeAllViews()
-            listRoot.addView(sectionLabel(R.string.edit_layout_section_primary))
-            if (primary.isEmpty()) listRoot.addView(emptyHint())
-            primary.forEachIndexed { i, kind -> listRoot.addView(itemRow(kind, i, primary, more, isPrimary = true) { rebuild() }) }
-            listRoot.addView(sectionLabel(R.string.edit_layout_section_more))
-            if (more.isEmpty()) listRoot.addView(emptyHint())
-            more.forEachIndexed { i, kind -> listRoot.addView(itemRow(kind, i, primary, more, isPrimary = false) { rebuild() }) }
-        }
-
-        val builder = AlertDialog.Builder(this)
-            .setTitle(R.string.edit_layout_title)
-            .setView(container)
-            .setNegativeButton(R.string.cancel, null)
-            .setNeutralButton(R.string.edit_layout_reset) { _, _ ->
-                controlLayout = ControlLayout.DEFAULT
-                persistLayout()
-                rebuildControls()
-                toast(R.string.edit_layout_saved)
-            }
-            .setPositiveButton(R.string.ok) { _, _ ->
-                controlLayout = ControlLayout.sanitize(primary, more)
-                persistLayout()
-                rebuildControls()
-                toast(R.string.edit_layout_saved)
-            }
-        rebuild()
-        builder.show()
-    }
-
-    private fun sectionLabel(resId: Int): TextView = TextView(this).apply {
-        text = getString(resId)
-        setTextColor(Color.parseColor("#FFE53935"))
-        textSize = 12f
-        setTypeface(typeface, android.graphics.Typeface.BOLD)
-        setPadding(4.dp, 14.dp, 4.dp, 4.dp)
-    }
-
-    private fun emptyHint(): TextView = TextView(this).apply {
-        text = getString(R.string.edit_layout_empty_hint)
-        setTextColor(Color.parseColor("#80FFFFFF"))
-        textSize = 12f
-        setPadding(4.dp, 4.dp, 4.dp, 4.dp)
-    }
-
-    private fun itemRow(
-        kind: ControlKind,
-        index: Int,
-        primary: MutableList<ControlKind>,
-        more: MutableList<ControlKind>,
-        isPrimary: Boolean,
-        onChange: () -> Unit
-    ): View {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding(0, 2.dp, 0, 2.dp)
-        }
-        val icon = android.widget.ImageView(this).apply {
-            setImageResource(kind.icon)
-            imageTintList = ColorStateList.valueOf(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(28.dp, 28.dp).apply { marginEnd = 10.dp }
-        }
-        val label = TextView(this).apply {
-            text = getString(kind.labelRes)
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        row.addView(icon)
-        row.addView(label)
-        row.addView(smallButton("↑") {
-            val list = if (isPrimary) primary else more
-            if (index > 0) {
-                val k = list.removeAt(index)
-                list.add(index - 1, k)
-                onChange()
-            }
-        })
-        row.addView(smallButton("↓") {
-            val list = if (isPrimary) primary else more
-            if (index < list.size - 1) {
-                val k = list.removeAt(index)
-                list.add(index + 1, k)
-                onChange()
-            }
-        })
-        row.addView(smallButton(if (isPrimary) "»" else "«") {
-            val from = if (isPrimary) primary else more
-            val to = if (isPrimary) more else primary
-            val k = from.removeAt(index)
-            to.add(k)
-            onChange()
-        })
-        return row
-    }
-
-    private fun smallButton(text: String, onClick: () -> Unit): TextView = TextView(this).apply {
-        this.text = text
-        setTextColor(Color.WHITE)
-        textSize = 16f
-        gravity = android.view.Gravity.CENTER
-        val out = android.util.TypedValue()
-        theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, out, true)
-        setBackgroundResource(out.resourceId)
-        layoutParams = LinearLayout.LayoutParams(40.dp, 40.dp)
-        setOnClickListener { onClick() }
-        contentDescription = text
     }
 
     private fun persistLayout() {
@@ -1511,88 +1324,6 @@ class MainActivity : AppCompatActivity() {
             .setTitle(R.string.camera_info_title)
             .setMessage(lines.joinToString("\n"))
             .setPositiveButton(R.string.ok, null)
-            .show()
-    }
-
-    private fun showFilterDialog() {
-        val filters = Filter.values()
-        val density = resources.displayMetrics.density
-        val pad = (20 * density).toInt()
-
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad / 2, pad, 0)
-        }
-        val radioGroup = RadioGroup(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        val buttons = ArrayList<RadioButton>(filters.size)
-        filters.forEach { filter ->
-            val button = AppCompatRadioButton(this).apply {
-                id = View.generateViewId()
-                text = filter.label
-                isChecked = filter == currentFilter
-            }
-            buttons.add(button)
-            radioGroup.addView(button)
-        }
-
-        val strengthLabel = TextView(this).apply {
-            text = getString(R.string.filter_strength, filterStrength)
-        }
-        val seekBar = SeekBar(this).apply {
-            max = 100
-            progress = filterStrength
-            isEnabled = currentFilter != Filter.NONE
-        }
-        val hint = TextView(this).apply {
-            text = getString(R.string.filter_strength_hint)
-            textSize = 12f
-        }
-        container.addView(radioGroup)
-        container.addView(strengthLabel)
-        container.addView(
-            seekBar,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
-        container.addView(hint)
-        // 滤镜较多，放在 ScrollView 里，小屏手机上滑杆也能完整显示
-        val scroll = ScrollView(this).apply {
-            addView(container)
-        }
-
-        var selected = currentFilter
-        var workingStrength = filterStrength
-        radioGroup.setOnCheckedChangeListener { _, checkedId ->
-            val index = buttons.indexOfFirst { it.id == checkedId }
-            if (index >= 0) {
-                selected = filters[index]
-                seekBar.isEnabled = selected != Filter.NONE
-            }
-        }
-        seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                workingStrength = progress
-                strengthLabel.text = getString(R.string.filter_strength, progress)
-            }
-
-            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
-        })
-
-        AlertDialog.Builder(this)
-            .setTitle(R.string.choose_filter)
-            .setView(scroll)
-            .setPositiveButton(R.string.ok) { _, _ ->
-                currentFilter = selected
-                filterStrength = workingStrength
-                updateWatermarkUi()
-                persistSettings()
-            }
-            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
@@ -2054,16 +1785,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
-        private const val PREFS = "omnicam_prefs"
-        private const val KEY_LAST_PHOTO = "last_photo_uri"
-        private const val KEY_FILTER = "filter_name"
-        private const val KEY_FILTER_STRENGTH = "filter_strength"
-        private const val KEY_WATERMARK_ENABLED = "watermark_enabled"
-        private const val KEY_WATERMARK_TEXT = "watermark_text"
-        private const val KEY_GRID = "grid_enabled"
-        private const val KEY_TIMER = "timer_seconds"
-        private const val KEY_CONTROL_LAYOUT = "control_layout"
-        private const val KEY_LAST_FILTER = "last_non_none_filter"
+        private const val PREFS = AppPrefs.NAME
+        private const val KEY_LAST_PHOTO = AppPrefs.LAST_PHOTO
+        private const val KEY_FILTER = AppPrefs.FILTER
+        private const val KEY_FILTER_STRENGTH = AppPrefs.FILTER_STRENGTH
+        private const val KEY_WATERMARK_ENABLED = AppPrefs.WATERMARK_ENABLED
+        private const val KEY_WATERMARK_TEXT = AppPrefs.WATERMARK_TEXT
+        private const val KEY_GRID = AppPrefs.GRID
+        private const val KEY_TIMER = AppPrefs.TIMER
+        private const val KEY_CONTROL_LAYOUT = AppPrefs.CONTROL_LAYOUT
+        private const val KEY_LAST_FILTER = AppPrefs.LAST_FILTER
         private val TIMER_OPTIONS = intArrayOf(0, 3, 5, 10)
     }
 }

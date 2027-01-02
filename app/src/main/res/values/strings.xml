@@ -26,6 +26,7 @@
     <string name="edit_layout_saved">布局已保存</string>
     <string name="edit_layout_empty_hint">长按列表项可拖动排序</string>
     <string name="settings_title">设置</string>
+    <string name="back">返回</string>
     <string name="settings_grid">九宫格</string>
     <string name="settings_timer">定时拍照</string>
     <string name="settings_filter">滤镜与强度</string>
