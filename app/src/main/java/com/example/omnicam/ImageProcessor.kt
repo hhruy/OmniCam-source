@@ -140,26 +140,11 @@ object ImageProcessor {
         return scaled
     }
 
-    /**
-     * 应用滤镜：.cube 滤镜走 3D LUT，其余走 ColorMatrix；强度 0~1 会与原图混合。
-     * 原图为 NONE 或强度为 0 时直接返回原图。
-     */
-    fun applyFilter(
-        context: Context,
-        source: Bitmap,
-        filter: Filter,
-        strength: Float = 1f
-    ): Bitmap {
-        val amount = strength.coerceIn(0f, 1f)
-        if (filter == Filter.NONE || amount <= 0f) return source
-
-        filter.lutAsset?.let { asset ->
-            return applyLut(source, LutLoader.load(context, asset), amount)
-        }
-
+    /** 普通滤镜（非 LUT）的颜色矩阵；原图或 LUT 滤镜返回 null。拍照处理与实时预览共用这一份定义。 */
+    fun colorMatrixFor(filter: Filter): ColorMatrix? {
         val matrix = ColorMatrix()
         when (filter) {
-            Filter.NONE -> {}
+            Filter.NONE, Filter.APPLE_LOG2, Filter.MI_FANHUA -> return null
             Filter.BLACK_WHITE -> matrix.setSaturation(0f)
             Filter.VINTAGE -> matrix.set(
                 floatArrayOf(
@@ -183,8 +168,28 @@ object ImageProcessor {
                     )
                 )
             }
-            Filter.APPLE_LOG2, Filter.MI_FANHUA -> {}
         }
+        return matrix
+    }
+
+    /**
+     * 应用滤镜：.cube 滤镜走 3D LUT，其余走 ColorMatrix；强度 0~1 会与原图混合。
+     * 原图为 NONE 或强度为 0 时直接返回原图。
+     */
+    fun applyFilter(
+        context: Context,
+        source: Bitmap,
+        filter: Filter,
+        strength: Float = 1f
+    ): Bitmap {
+        val amount = strength.coerceIn(0f, 1f)
+        if (filter == Filter.NONE || amount <= 0f) return source
+
+        filter.lutAsset?.let { asset ->
+            return applyLut(source, LutLoader.load(context, asset), amount)
+        }
+
+        val matrix = colorMatrixFor(filter) ?: return source
 
         val result = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(result)

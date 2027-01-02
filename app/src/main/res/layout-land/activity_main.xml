@@ -236,23 +236,47 @@
         android:background="#D9000000"
         android:orientation="vertical">
 
-        <HorizontalScrollView
+        <LinearLayout
             android:id="@+id/filterBar"
             android:layout_width="match_parent"
-            android:layout_height="36dp"
-            android:overScrollMode="never"
-            android:paddingLeft="4dp"
-            android:paddingRight="4dp"
-            android:scrollbars="none"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingLeft="6dp"
+            android:paddingTop="4dp"
+            android:paddingRight="6dp"
+            android:paddingBottom="4dp"
             android:visibility="gone">
 
+            <GridLayout
+                android:id="@+id/filterGrid"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:alignmentMode="alignBounds"
+                android:columnCount="4"
+                android:useDefaultMargins="false" />
+
             <LinearLayout
-                android:id="@+id/filterRow"
-                android:layout_width="wrap_content"
-                android:layout_height="match_parent"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
                 android:gravity="center_vertical"
-                android:orientation="horizontal" />
-        </HorizontalScrollView>
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/filterStrengthLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:textColor="#CCFFFFFF"
+                    android:textSize="12sp" />
+
+                <SeekBar
+                    android:id="@+id/filterStrengthSeek"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:max="100" />
+            </LinearLayout>
+        </LinearLayout>
 
         <com.example.omnicam.ControlStrip
             android:id="@+id/controlStrip"

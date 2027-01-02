@@ -10,10 +10,14 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.util.Size
 import android.view.GestureDetector
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.Surface
@@ -42,6 +46,7 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.core.UseCase
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
@@ -84,6 +89,8 @@ class MainActivity : AppCompatActivity() {
     private var hasFlash = false
     private var currentFilter = Filter.NONE
     private var filterStrength = 100
+    /** 叠在取景器图层上的画笔，colorFilter 为实时滤镜预览。 */
+    private val previewPaint = Paint()
     private var watermarkEnabled = false
     private var watermarkText = ""
     private var gridEnabled = false
@@ -186,6 +193,8 @@ class MainActivity : AppCompatActivity() {
         filterBarOpen = false
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        // 实时滤镜预览通过给预览图层设置 ColorMatrix 颜色滤镜实现，TextureView（COMPATIBLE）才支持
+        binding.previewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
 
         binding.btnGrantPermission.setOnClickListener {
             permissionLauncher.launch(Manifest.permission.CAMERA)
@@ -200,6 +209,7 @@ class MainActivity : AppCompatActivity() {
             lastPhotoUri()?.let { openUri(it) }
         }
         setupControlStrip()
+        setupFilterPanel()
         rebuildControls()
         // 底栏高度确定后，把更多面板锚在它上方
         binding.bottomBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
@@ -655,9 +665,24 @@ class MainActivity : AppCompatActivity() {
         binding.controlStrip.updateItem(stripItemFor(kind))
     }
 
-    // ---- 滤镜展开条
+    // ---- 滤镜面板：全部滤镜 + 强度滑杆
 
     private var filterBarOpen = false
+
+    /** 滤镜强度滑杆：拖动时实时更新预览，松手即保存。 */
+    private fun setupFilterPanel() {
+        binding.filterStrengthSeek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser || currentFilter == Filter.NONE) return
+                filterStrength = progress.coerceIn(0, 100)
+                persistSettings()
+                updateWatermarkUi()
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
+    }
 
     private fun toggleFilterBar() {
         if (filterBarOpen) closeFilterBar() else openFilterBar()
@@ -681,20 +706,23 @@ class MainActivity : AppCompatActivity() {
         refreshControlStates()
     }
 
-    /** 用当前所有滤镜生成一排文字按钮，当前滤镜高亮红色。 */
+    /** 把全部滤镜铺成 4 列网格（一次全部可见），当前滤镜高亮红色。 */
     private fun rebuildFilterRow() {
-        binding.filterRow.removeAllViews()
+        binding.filterGrid.removeAllViews()
         for (f in Filter.values()) {
             val tv = TextView(this).apply {
                 text = f.label
-                textSize = 12f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                gravity = android.view.Gravity.CENTER
-                setPadding(10.dp, 0, 10.dp, 0)
-                layoutParams = android.view.ViewGroup.MarginLayoutParams(
-                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-                    android.view.ViewGroup.LayoutParams.MATCH_PARENT
-                ).apply { marginEnd = 4.dp }
+                textSize = 11f
+                setTypeface(Typeface.BOLD)
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setPadding(1.dp, 0, 1.dp, 0)
+                layoutParams = android.widget.GridLayout.LayoutParams().apply {
+                    width = 0
+                    height = 34.dp
+                    columnSpec = android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f)
+                    setMargins(2.dp, 2.dp, 2.dp, 2.dp)
+                }
                 val out = android.util.TypedValue()
                 theme.resolveAttribute(android.R.attr.selectableItemBackground, out, true)
                 setBackgroundResource(out.resourceId)
@@ -702,19 +730,34 @@ class MainActivity : AppCompatActivity() {
                 isFocusable = true
             }
             tv.setOnClickListener { selectFilter(f) }
-            binding.filterRow.addView(tv)
+            binding.filterGrid.addView(tv)
         }
         refreshFilterRowStates()
     }
 
     private fun refreshFilterRowStates() {
         val accent = Color.parseColor("#FFE53935")
-        for (i in 0 until binding.filterRow.childCount) {
-            val tv = binding.filterRow.getChildAt(i) as? TextView ?: continue
+        for (i in 0 until binding.filterGrid.childCount) {
+            val tv = binding.filterGrid.getChildAt(i) as? TextView ?: continue
             val f = Filter.values().getOrNull(i) ?: continue
             val isSel = f == currentFilter
             tv.setTextColor(if (isSel) accent else Color.WHITE)
             tv.alpha = if (isSel) 1f else 0.85f
+        }
+        refreshFilterStrengthUi()
+    }
+
+    private fun refreshFilterStrengthUi() {
+        val label = getString(R.string.filter_strength, filterStrength)
+        if (binding.filterStrengthLabel.text.toString() != label) {
+            binding.filterStrengthLabel.text = label
+        }
+        val enabled = currentFilter != Filter.NONE
+        binding.filterStrengthSeek.isEnabled = enabled
+        binding.filterStrengthLabel.alpha = if (enabled) 1f else 0.45f
+        binding.filterStrengthSeek.alpha = if (enabled) 1f else 0.45f
+        if (binding.filterStrengthSeek.progress != filterStrength) {
+            binding.filterStrengthSeek.progress = filterStrength
         }
     }
 
@@ -726,7 +769,6 @@ class MainActivity : AppCompatActivity() {
         }
         persistSettings()
         updateWatermarkUi()
-        refreshFilterRowStates()
     }
 
     // ---- 创建图标按钮
@@ -1144,12 +1186,14 @@ class MainActivity : AppCompatActivity() {
         }
         cancelCountdown()
         mode = newMode
+        if (mode != Mode.PHOTO) closeFilterBar()
         updateModeUi()
         if (cameraProvider != null) bindUseCases()
     }
 
     private fun updateModeUi() {
         binding.scanOverlay.isVisible = mode == Mode.SCAN
+        applyPreviewFilter()
         // 扫码模式隐藏快门；文档模式快门改为红色（点击启动文档扫描）
         binding.shutterRing.isVisible = mode != Mode.SCAN
         binding.btnCapture.isVisible = mode != Mode.SCAN
@@ -1172,7 +1216,31 @@ class MainActivity : AppCompatActivity() {
         if (::binding.isInitialized) {
             binding.controlStrip.updateItem(stripItemFor(ControlKind.WATERMARK))
             binding.controlStrip.updateItem(stripItemFor(ControlKind.FILTER))
+            refreshFilterRowStates()
+            applyPreviewFilter()
         }
+    }
+
+    /**
+     * 实时滤镜预览：给取景器图层设置 ColorMatrix 颜色滤镜（仅拍照模式）。
+     * 与原图 / 强度的关系与 ImageProcessor.applyFilter 保持一致；LUT 滤镜用近似矩阵。
+     */
+    private fun applyPreviewFilter() {
+        if (!::binding.isInitialized) return
+        val filter = currentFilter
+        val matrix = if (mode == Mode.PHOTO) {
+            PreviewFilter.colorMatrixFor(filter, filterStrength / 100f)
+        } else {
+            null
+        }
+        if (mode == Mode.PHOTO && filter.lutAsset != null && filterStrength > 0 && matrix == null) {
+            // LUT 近似矩阵首次需要解析 LUT 文件，放后台算，算好后自动刷新预览
+            PreviewFilter.warmUpLut(this, filter) {
+                if (!isDestroyed) applyPreviewFilter()
+            }
+        }
+        previewPaint.colorFilter = matrix?.let { ColorMatrixColorFilter(it) }
+        binding.previewView.setLayerType(View.LAYER_TYPE_HARDWARE, previewPaint)
     }
 
     private fun updateTimerUi() {
