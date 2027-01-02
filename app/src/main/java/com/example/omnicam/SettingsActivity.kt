@@ -117,9 +117,9 @@ class SettingsActivity : AppCompatActivity() {
             setPadding(0, 3.dp, 0, 0)
         })
         row.setOnClickListener { onClick() }
-        listRoot.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        listRoot.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         listRoot.addView(View(this).apply { setBackgroundColor(Color.parseColor("#26FFFFFF")) },
-            LinearLayout.LayoutParams(MATCH_PARENT, (0.5f * resources.displayMetrics.density).toInt().coerceAtLeast(1)))
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (0.5f * resources.displayMetrics.density).toInt().coerceAtLeast(1)))
     }
 
     // ---------------------------------------------------------------- 滤镜与强度
