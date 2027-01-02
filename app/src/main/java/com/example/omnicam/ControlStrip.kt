@@ -20,7 +20,7 @@ import kotlin.math.roundToInt
 /**
  * Blackmagic Camera 风格的“参数条”：
  *
- * - 横向一排项目，左右滑动时最接近正中的项目自动成为选中项并放大、变红；其余缩小、变暗。
+ * - 横向一排项目，在整条任意位置左右滑动都是滚动换项目，最接近正中的项目自动放大、变红。
  * - 在选中项上**上下滑动**直接改变它的值（每滑过一个阈值步进一格），不需要弹窗。
  * - 点某个项目：未选中则先选中；已选中再点一下触发 [onTap]。
  *
@@ -47,9 +47,6 @@ class ControlStrip @JvmOverloads constructor(
     /** 用户在选中项上上下滑动，步进到了 [newIndex]（按 steps 顺序）。 */
     var onStep: ((item: Item, newIndex: Int) -> Unit)? = null
 
-    /** 用户在选中项上**横向**滑动，步进到了 [newIndex]（按 steps 顺序，向左滑 = 下一档）。 */
-    var onHorizontalStep: ((item: Item, newIndex: Int) -> Unit)? = null
-
     /** 选中项是否有“强度”这个额外维度（例如滤镜强度 0~100%）。有则上下滑调强度，否则上下滑换档位。 */
     var hasStrength: ((item: Item) -> Boolean)? = null
 
@@ -73,12 +70,12 @@ class ControlStrip @JvmOverloads constructor(
     private var selectedIndex = -1
     private var programmaticScroll = false
 
-    // 拖动换档状态
+    // 上下滑调值状态
     private var downX = 0f
     private var downY = 0f
     private var onSelectedCell = false
-    private var gestureMode = 0 // 0=未定 1=纵向 2=横向(换档)
-    private var dragDistance = 0f   // 横向拖动的原始像素距离
+    private var verticalDragging = false
+    private var horizontalGesture = false
     private var previewSteps = 0    // 拖动过程中按 round(距离/步长) 算出的档数
     private var committedSteps = 0  // 已经实际应用到回调的档数
 
@@ -233,12 +230,12 @@ class ControlStrip @JvmOverloads constructor(
         }
     }
 
-    // ------------------------------------------------------------------ 触摸：选中格上滑动调值
+    // ------------------------------------------------------------------ 触摸：整条左右滚动，选中格上下滑调值
     //
-    // 在“选中格”范围内按下后：
-    //   - 横向滑 → 换档位（原图 → 黑白 → 复古 …），向左滑 = 下一档
-    //   - 纵向滑 → 若该项目有强度（滤镜）则调强度；否则换档位
-    // 在选中格之外按下：横向滑交给内部 HorizontalScrollView 滚动切换项目。
+    // 横向：无论按在选中格、其他格还是格间空隙，都交给 HorizontalScrollView 滚动整条。
+    // 纵向：按在选中格上才开始调值（有强度则调强度，否则换档位）。
+    // 点击：未开始滑动时交给命中的格子处理（未选中则选中，已选中再点触发 onTap）。
+    // 横向滚动开始后由 HorizontalScrollView 取消子格按压，松手不会误触点击或开关。
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
@@ -247,93 +244,84 @@ class ControlStrip @JvmOverloads constructor(
                 downX = ev.x
                 downY = ev.y
                 onSelectedCell = isInsideSelectedCell(ev.x, ev.y)
-                gestureMode = 0
-                dragDistance = 0f
+                verticalDragging = false
+                horizontalGesture = false
                 previewSteps = 0
                 committedSteps = 0
             }
             MotionEvent.ACTION_MOVE -> {
-                if (onSelectedCell && gestureMode == 0) {
+                if (onSelectedCell && !verticalDragging && !horizontalGesture) {
                     val dx = ev.x - downX
                     val dy = ev.y - downY
                     val adx = abs(dx)
                     val ady = abs(dy)
                     if (ady > touchSlop && ady > adx) {
-                        gestureMode = 1
+                        // 只有纵向明显占优才接管为调值；横向、斜向横向滑动一律交给整条滚动。
+                        verticalDragging = true
                         downY = ev.y
+                        previewSteps = 0
+                        committedSteps = 0
                         parent?.requestDisallowInterceptTouchEvent(true)
                         return true
                     }
-                    if (adx > touchSlop) {
-                        gestureMode = 2
-                        downX = ev.x
-                        parent?.requestDisallowInterceptTouchEvent(true)
-                        return true
+                    if (adx > touchSlop && adx >= ady) {
+                        // 已判定为横向滚动，本次手势后续不再转成上下滑调值。
+                        horizontalGesture = true
                     }
                 }
             }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                onSelectedCell = false
+                verticalDragging = false
+                horizontalGesture = false
+            }
         }
-        return gestureMode != 0
+        return verticalDragging
     }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (gestureMode == 0) return super.onTouchEvent(event)
+        if (!verticalDragging) return super.onTouchEvent(event)
         val item = items.getOrNull(selectedIndex)
-        val cell = items.getOrNull(selectedIndex)?.let { cells[it.id]?.root }
         when (event.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
-                val stepPx = STEP_PX_DP * density
-                if (gestureMode == 2) {
-                    // 横向拖动：格子跟手偏移，并按距离实时预览档位
-                    dragDistance = event.x - downX
-                    cell?.translationX = dragDistance * 0.55f
-                    val steps = (-dragDistance / stepPx).roundToInt()
-                    if (steps != previewSteps && item != null) {
-                        previewSteps = steps
-                        applyStep(item, steps - committedSteps, horizontal = true)
-                        committedSteps = steps
-                    }
-                } else {
+                if (item != null) {
+                    val stepPx = STEP_PX_DP * density
                     // 纵向：有强度则调强度，否则换档位
-                    val dy = event.y - downY
-                    val steps = (-dy / stepPx).roundToInt()
-                    if (steps != previewSteps && item != null) {
+                    val steps = (-(event.y - downY) / stepPx).roundToInt()
+                    if (steps != previewSteps) {
                         val delta = steps - committedSteps
                         previewSteps = steps
                         committedSteps = steps
                         if (hasStrength?.invoke(item) == true) {
                             onStrengthDelta?.invoke(item, delta * 10)
                         } else {
-                            applyStep(item, delta, horizontal = false)
+                            applyStep(item, delta)
                         }
                     }
                 }
             }
             MotionEvent.ACTION_UP -> {
-                // 松手吸附：按拖动距离换算成档数，不足一档的 SNAPSHOT_RATIO 部分弹回（撤销预览）
-                val stepPx = STEP_PX_DP * density
-                val raw = if (gestureMode == 2) -dragDistance / stepPx else previewSteps.toFloat()
+                // 松手吸附：拖动不足一档的 SNAPSHOT_RATIO 部分弹回（撤销预览）
+                val raw = previewSteps.toFloat()
                 val whole = raw.toInt()
                 val frac = abs(raw - whole)
                 var final = whole
                 if (frac >= SNAPSHOT_RATIO) final = if (raw > 0) whole + 1 else whole - 1
                 // 预览已经走过了 committedSteps 档，这里补齐或撤销到 final
                 if (item != null && final != committedSteps) {
-                    applyStep(item, final - committedSteps, horizontal = gestureMode == 2)
+                    applyStep(item, final - committedSteps)
                 }
-                cell?.animate()?.translationX(0f)?.setDuration(140L)?.start()
-                gestureMode = 0
+                verticalDragging = false
                 onSelectedCell = false
-                dragDistance = 0f
+                horizontalGesture = false
                 previewSteps = 0
                 committedSteps = 0
             }
             MotionEvent.ACTION_CANCEL -> {
-                cell?.animate()?.translationX(0f)?.setDuration(140L)?.start()
-                gestureMode = 0
+                verticalDragging = false
                 onSelectedCell = false
-                dragDistance = 0f
+                horizontalGesture = false
                 previewSteps = 0
                 committedSteps = 0
             }
@@ -342,7 +330,7 @@ class ControlStrip @JvmOverloads constructor(
     }
 
     private companion object {
-        /** 换一档需要拖动的距离（dp），越大越“重”。 */
+        /** 上下滑换一档需要拖动的距离（dp），越大越“重”。 */
         const val STEP_PX_DP = 64f
         /** 松手时拖动超过一档的这个比例才吸附到下一档，否则弹回。 */
         const val SNAPSHOT_RATIO = 0.6f
@@ -366,11 +354,11 @@ class ControlStrip @JvmOverloads constructor(
     }
 
     /** 在 steps 顺序上步进 [delta] 格并回调。 */
-    private fun applyStep(item: Item, delta: Int, horizontal: Boolean) {
+    private fun applyStep(item: Item, delta: Int) {
         if (item.steps.isEmpty()) return
         val newIndex = (item.currentStepIndex + delta).coerceIn(0, item.steps.lastIndex)
         if (newIndex == item.currentStepIndex) return
-        if (horizontal) onHorizontalStep?.invoke(item, newIndex) else onStep?.invoke(item, newIndex)
+        onStep?.invoke(item, newIndex)
     }
 
     private val Int.dp: Int

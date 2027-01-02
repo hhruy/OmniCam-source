@@ -507,9 +507,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupControlStrip() {
         binding.controlStrip.onSelected = { item -> stripSelectedId = item.id }
-        // 纵向滑（非滤镜）和横向滑（所有可调项）都是换档位
+        // 选中项上纵向滑动：非滤镜换档位（滤镜则调强度）
         binding.controlStrip.onStep = { item, newIndex -> applyStripStep(item, newIndex) }
-        binding.controlStrip.onHorizontalStep = { item, newIndex -> applyStripStep(item, newIndex) }
         // 只有滤镜有“强度”维度，纵向滑调强度
         binding.controlStrip.hasStrength = { item -> item.id == ControlKind.FILTER.name }
         binding.controlStrip.onStrengthDelta = { item, delta ->
