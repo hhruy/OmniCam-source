@@ -211,10 +211,15 @@ class MainActivity : AppCompatActivity() {
         setupControlStrip()
         setupFilterPanel()
         rebuildControls()
-        // 底栏高度确定后，把更多面板锚在它上方
+        // 底栏高度确定后，把更多面板锚在它上方；取景画面避开底栏（滤镜面板展开时自动缩小）
         binding.bottomBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (morePanelOpen) layoutMorePanelAboveBottomBar()
+            fitPreviewAboveControls()
         }
+        binding.stripBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            fitPreviewAboveControls()
+        }
+        fitPreviewAboveControls()
         setupPreviewGestures()
 
         updateModeUi()
@@ -232,6 +237,19 @@ class MainActivity : AppCompatActivity() {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         setupUi()
+    }
+
+    /** 取景画面收在底部控制栏上方，避免被底部选项挡住（竖屏是底栏，横屏是底部参数条）；高度变化时自动跟随。 */
+    private fun fitPreviewAboveControls() {
+        if (!::binding.isInitialized) return
+        val landscape = resources.configuration.orientation ==
+            android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        val lp = binding.previewView.layoutParams as? android.widget.FrameLayout.LayoutParams ?: return
+        val bottom = if (landscape) binding.stripBar.height else binding.bottomBar.height
+        if (lp.bottomMargin != bottom) {
+            lp.bottomMargin = bottom
+            binding.previewView.layoutParams = lp
+        }
     }
 
     override fun onResume() {
@@ -782,7 +800,7 @@ class MainActivity : AppCompatActivity() {
                     width = 0
                     height = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
                     columnSpec = android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f)
-                    setMargins(2.dp, 3.dp, 2.dp, 3.dp)
+                    setMargins(2.dp, 10.dp, 2.dp, 10.dp)
                 }
             } else {
                 android.view.ViewGroup.MarginLayoutParams(size, size).apply { marginStart = 0.dp; marginEnd = 0.dp }
@@ -883,7 +901,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             // 竖屏：更多面板位于底栏上方
             lp.width = android.view.ViewGroup.LayoutParams.MATCH_PARENT
-            lp.height = (170 * resources.displayMetrics.density).toInt()
+            lp.height = (200 * resources.displayMetrics.density).toInt()
             lp.bottomMargin = binding.bottomBar.height
             lp.leftMargin = 0
         }
