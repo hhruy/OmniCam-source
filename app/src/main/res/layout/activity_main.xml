@@ -162,7 +162,12 @@
                 android:orientation="horizontal" />
         </HorizontalScrollView>
 
-        <!-- 缩略图 | 快门 | 模式提示 -->
+        <!-- 功能图标与快门之间的空白安全区：只用于拉开触控间距，不响应任何操作 -->
+        <Space
+            android:layout_width="match_parent"
+            android:layout_height="16dp" />
+
+        <!-- 缩略图 | 居中快门 | 右侧镜像占位，保证快门严格位于屏幕水平正中 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -201,13 +206,18 @@
                     android:layout_width="54dp"
                     android:layout_height="54dp"
                     android:layout_gravity="center"
-                    android:background="@drawable/bg_shutter_core" />
+                    android:background="@drawable/bg_shutter_core"
+                    android:contentDescription="@string/capture" />
             </FrameLayout>
 
             <Space
                 android:layout_width="0dp"
                 android:layout_height="1dp"
                 android:layout_weight="1" />
+
+            <Space
+                android:layout_width="48dp"
+                android:layout_height="48dp" />
         </LinearLayout>
 
         <!-- 模式切换 -->

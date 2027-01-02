@@ -793,7 +793,7 @@ class MainActivity : AppCompatActivity() {
             ControlKind.GALLERY_SCAN -> { closeMorePanel(); pickImageForScan() }
             ControlKind.HISTORY -> { closeMorePanel(); showScanHistoryDialog() }
             ControlKind.SHARE -> shareLastPhoto()
-            ControlKind.EDIT_LAYOUT -> { closeMorePanel(); showEditLayoutDialog() }
+            ControlKind.SETTINGS -> { closeMorePanel(); showSettingsDialog() }
         }
     }
 
@@ -920,6 +920,76 @@ class MainActivity : AppCompatActivity() {
         } catch (t: Throwable) {
             // 预览重挂失败不影响其它功能，忽略
         }
+    }
+
+    // ---- 统一设置：拍摄选项、水印、布局与恢复默认
+
+    /** 统一设置入口：把分散在参数条和弹窗里的可自定义选项集中到一处。 */
+    private fun showSettingsDialog() {
+        val filterValue = stripItemFor(ControlKind.FILTER).valueText
+        val watermarkValue = getString(if (watermarkEnabled) R.string.value_on else R.string.value_off)
+        val timerValue = if (timerSeconds == 0) {
+            getString(R.string.value_off)
+        } else {
+            getString(R.string.value_seconds, timerSeconds)
+        }
+        val gridValue = getString(if (gridEnabled) R.string.value_on else R.string.value_off)
+        val layoutValue = getString(
+            if (controlLayout == ControlLayout.DEFAULT) R.string.settings_default
+            else R.string.settings_custom
+        )
+        val labels = arrayOf(
+            "${getString(R.string.settings_filter)} · $filterValue",
+            "${getString(R.string.settings_watermark)} · $watermarkValue",
+            "${getString(R.string.settings_timer)} · $timerValue",
+            "${getString(R.string.settings_grid)} · $gridValue",
+            "${getString(R.string.edit_layout_title)} · $layoutValue",
+            getString(R.string.settings_reset)
+        )
+        AlertDialog.Builder(this)
+            .setTitle(R.string.settings_title)
+            .setItems(labels) { _, which ->
+                when (which) {
+                    0 -> showFilterDialog()
+                    1 -> showWatermarkDialog()
+                    2 -> showTimerDialog()
+                    3 -> toggleGrid()
+                    4 -> showEditLayoutDialog()
+                    5 -> confirmResetSettings()
+                }
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    private fun confirmResetSettings() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.settings_reset)
+            .setMessage(R.string.settings_reset_confirm)
+            .setPositiveButton(R.string.settings_reset) { _, _ -> resetSettings() }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    /** 只恢复拍摄与布局的自定义设置，不清除最近照片、扫码历史和相机权限。 */
+    private fun resetSettings() {
+        currentFilter = Filter.NONE
+        filterStrength = 100
+        watermarkEnabled = false
+        watermarkText = ""
+        gridEnabled = false
+        timerSeconds = 0
+        lastNonNoneFilter = Filter.VINTAGE
+        controlLayout = ControlLayout.DEFAULT
+        persistSettings()
+        persistLayout()
+        rebuildControls()
+        updateGridUi()
+        updateWatermarkUi()
+        updateTimerUi()
+        if (filterBarOpen) rebuildFilterRow()
+        refreshFilterRowStates()
+        toast(R.string.settings_reset_done)
     }
 
     // ---- 编辑布局：两个分组，每项可上移/下移/换组

@@ -25,6 +25,16 @@
     <string name="edit_layout_reset">恢复默认</string>
     <string name="edit_layout_saved">布局已保存</string>
     <string name="edit_layout_empty_hint">长按列表项可拖动排序</string>
+    <string name="settings_title">设置</string>
+    <string name="settings_grid">九宫格</string>
+    <string name="settings_timer">定时拍照</string>
+    <string name="settings_filter">滤镜与强度</string>
+    <string name="settings_watermark">水印</string>
+    <string name="settings_default">默认</string>
+    <string name="settings_custom">自定义</string>
+    <string name="settings_reset">恢复默认设置</string>
+    <string name="settings_reset_confirm">将恢复默认滤镜、水印文字、九宫格、定时和底部布局。不会删除照片与扫码历史。</string>
+    <string name="settings_reset_done">已恢复默认设置</string>
     <string name="value_off">关</string>
     <string name="value_on">开</string>
     <string name="value_original">原图</string>

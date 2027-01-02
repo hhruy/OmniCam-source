@@ -132,7 +132,8 @@
                 android:layout_width="54dp"
                 android:layout_height="54dp"
                 android:layout_gravity="center"
-                android:background="@drawable/bg_shutter_core" />
+                android:background="@drawable/bg_shutter_core"
+                android:contentDescription="@string/capture" />
         </FrameLayout>
 
         <Space

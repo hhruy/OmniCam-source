@@ -5,7 +5,7 @@ package com.example.omnicam
  *
  * - `kind` 唯一标识，用来持久化布局顺序。
  * - [icon] 图标资源；[labelRes] 名称。
- * - [isAction] 为 true 表示点一下就执行动作（翻转、相册识码、历史、分享、编辑布局、更多），
+ * - [isAction] 为 true 表示点一下就执行动作（翻转、相册识码、历史、分享、设置、更多），
  *   不参与参数条的上下滑调值；为 false 表示是一个“可调值”的项目，点一下会切换到参数条选中并可在其上上下滑调值。
  */
 enum class ControlKind(
@@ -22,7 +22,7 @@ enum class ControlKind(
     GALLERY_SCAN(R.drawable.ic_gallery, R.string.gallery_scan, true),
     HISTORY(R.drawable.ic_history, R.string.scan_history, true),
     SHARE(R.drawable.ic_share, R.string.share, true),
-    EDIT_LAYOUT(R.drawable.ic_edit, R.string.edit_layout, true);
+    SETTINGS(R.drawable.ic_settings, R.string.settings_title, true);
 
     companion object {
         /** 默认放在常用栏（底部横向滚动）的项目。滤镜放最前面，一打开就能看到。 */
@@ -32,7 +32,7 @@ enum class ControlKind(
 
         /** 默认收进“更多”面板的项目。 */
         val DEFAULT_MORE: List<ControlKind> = listOf(
-            TIMER, GALLERY_SCAN, HISTORY, SHARE, EDIT_LAYOUT
+            TIMER, GALLERY_SCAN, HISTORY, SHARE, SETTINGS
         )
 
         fun fromName(name: String?): ControlKind? = entries.firstOrNull { it.name == name }
@@ -57,7 +57,9 @@ data class ControlLayout(
         fun deserialize(raw: String?): ControlLayout {
             if (raw.isNullOrBlank()) return DEFAULT
             return try {
-                val parts = raw.split('|')
+                // 旧版把设置入口叫 EDIT_LAYOUT；迁移到新的 SETTINGS，保留用户原有分组和顺序。
+                val normalized = raw.trim().replace(Regex("\\bEDIT_LAYOUT\\b"), "SETTINGS")
+                val parts = normalized.split('|')
                 val primary = parts.getOrNull(0).orEmpty().split(',').mapNotNull { ControlKind.fromName(it.trim()) }
                 val more = parts.getOrNull(1).orEmpty().split(',').mapNotNull { ControlKind.fromName(it.trim()) }
                 val layout = sanitize(primary, more)
